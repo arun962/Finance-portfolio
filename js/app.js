@@ -2,6 +2,7 @@ import * as F from './finance.js';
 import * as Store from './store.js';
 import { ASSET_CLASSES, HOLDING_TYPES, uid } from './store.js';
 import { LESSONS, lessonForToday } from './lessons.js';
+import * as I from './importers.js';
 import { summary, holdingValue, holdingXirr, goalStatus, upcoming, insights } from './insights.js';
 
 let state = Store.load();
@@ -183,10 +184,16 @@ function insightList(items, limit = 99) {
   return `<ul class="list">${items.slice(0, limit).map((i) => `<li><div style="width:92px;flex:none">${statusTag(i.level)}</div><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${esc(i.detail)}</div></div>${i.tab ? `<a class="btn small" href="#${i.tab}">Open</a>` : ''}</li>`).join('')}</ul>`;
 }
 
+function upcomingButton(u) {
+  if (u.kind.startsWith('sip')) return `<button class="btn small" data-action="sip-paid" data-id="${u.ref.id}">Mark paid</button>`;
+  if (u.kind === 'card') return `<button class="btn small" data-action="card-paid" data-id="${u.ref.id}">Paid in full</button>`;
+  if (u.kind === 'premium') return `<button class="btn small" data-action="premium-paid" data-id="${u.ref.id}">Premium paid</button>`;
+  return `<a class="btn small" href="#holdings">View</a>`;
+}
 function upcomingList(items) {
   if (!items.length) return '<div class="muted">No SIP debits or card bills in the next few days.</div>';
   return `<ul class="list">${items.map((u) => `<li><div class="grow"><b>${esc(u.title)}</b><div class="muted small">${fmtDate(F.isoDate(u.date))} · ${u.inDays < 0 ? `${-u.inDays} day(s) ago` : u.inDays === 0 ? 'today' : `in ${u.inDays} day(s)`} · ${money(u.amount)}</div></div>
-    ${u.kind.startsWith('sip') ? `<button class="btn small" data-action="sip-paid" data-id="${u.ref.id}">Mark paid</button>` : `<button class="btn small" data-action="card-paid" data-id="${u.ref.id}">Paid in full</button>`}</li>`).join('')}</ul>`;
+    ${upcomingButton(u)}</li>`).join('')}</ul>`;
 }
 
 // ---------- pages ----------
@@ -204,12 +211,13 @@ pages.dashboard = () => {
   return `
   <div class="page-head"><div><h1>${state.profile.name ? `Hi ${esc(state.profile.name)}` : 'Your wealth'}</h1><div class="muted">${fmtDate(todayIso())}</div></div>
     <div class="toolbar"><button class="btn" data-action="refresh-navs">Refresh fund NAVs</button><a class="btn primary" href="#holdings" data-action="add-holding">+ Add holding</a></div></div>
-  ${first ? `<div class="banner"><b>Start here.</b> Add your holdings, SIPs, cards and goals — or <button class="btn small" data-action="load-demo">load demo data</button> to explore first. Everything is stored only in this browser; export a backup from Settings.</div>` : ''}
+  ${!first && !state.holdings.some((h) => h.importKey) ? `<div class="banner small">Want exact units, costs and returns? <a href="#import">Import your CAS statement and broker reports</a>.</div>` : ''}
+  ${first ? `<div class="banner"><b>Start here.</b> <a href="#import">Import your statements</a>, add holdings, SIPs, cards and goals by hand, or <button class="btn small" data-action="load-demo">load demo data</button> to explore first. Everything is stored only in this browser; export a backup from Settings.</div>` : ''}
   <div class="grid kpis">
     <div class="card kpi"><div class="label">Net worth</div><div class="value">${short(S.netWorth)}</div><div class="sub">Assets ${short(S.assets)} − debts ${short(S.liabilities)}</div></div>
     <div class="card kpi"><div class="label">Invested</div><div class="value">${short(S.invested)}</div><div class="sub">Current ${short(S.assets)}</div></div>
     <div class="card kpi"><div class="label">Gain</div><div class="value ${signCls(S.gain)}">${short(S.gain)}</div><div class="sub">XIRR ${pct(S.portfolioXirr)} · ${S.invested ? pct((S.gain / S.invested) * 100) : '—'} absolute</div></div>
-    <div class="card kpi"><div class="label">Monthly SIPs</div><div class="value">${short(S.sipMonthly)}</div><div class="sub">${state.sips.filter((s) => s.active !== false).length} active${state.profile.monthlyIncome ? ` · ${pct((S.sipMonthly / state.profile.monthlyIncome) * 100, 0)} of income` : ''}</div></div>
+    <div class="card kpi"><div class="label">Monthly SIPs</div><div class="value">${short(S.sipMonthly)}</div><div class="sub">${state.sips.filter((s) => s.active !== false && s.kind !== 'rd').length} active${state.profile.monthlyIncome ? ` · ${pct((S.sipMonthly / state.profile.monthlyIncome) * 100, 0)} of income` : ''}</div></div>
   </div>
   <div class="grid two">
     <div class="card"><h2>Coming up</h2>${upcomingList(up)}</div>
@@ -236,13 +244,13 @@ pages.holdings = () => {
   const S = summary(state);
   const rows = state.holdings.map((h) => {
     const v = holdingValue(h), g = v - (+h.invested || 0), x = holdingXirr(h);
-    return `<tr><td><b>${esc(h.name)}</b><div class="muted small">${esc(HOLDING_TYPES[h.type]?.label || h.type)} · ${esc(ASSET_CLASSES[h.assetClass] || '')}${h.schemeCode ? ` · code ${esc(h.schemeCode)}` : ''}${h.navDate ? ` · NAV ${esc(h.navDate)}` : ''}</div></td>
+    return `<tr><td><b>${esc(h.name)}</b><div class="muted small">${esc(HOLDING_TYPES[h.type]?.label || h.type)} · ${esc(ASSET_CLASSES[h.assetClass] || '')}${h.schemeCode ? ` · code ${esc(h.schemeCode)}` : ''}${h.navDate ? ` · NAV ${esc(h.navDate)}` : ''}${h.account ? ` · ${esc(h.account)}` : ''}${h.maturityDate ? ` · matures ${fmtDate(h.maturityDate)}` : ''}${h.premiumDue ? ` · premium due ${fmtDate(h.premiumDue)}` : ''}${h.costUnknown ? ' · <span class="badge">cost unknown</span>' : ''}${h.lastImported ? ` · imported ${fmtDate(h.lastImported)}` : ''}</div></td>
       <td class="r">${+h.units ? (+h.units).toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}</td>
       <td class="r">${+h.price ? money(h.price, 2) : '—'}</td>
       <td class="r">${money(h.invested)}</td><td class="r">${money(v)}</td>
       <td class="r ${signCls(g)}">${money(g)}<div class="small">${+h.invested ? pct((g / h.invested) * 100) : ''}</div></td>
       <td class="r">${pct(x)}</td><td class="r">${S.assets ? pct((v / S.assets) * 100) : '—'}</td>
-      <td><div class="toolbar"><button class="btn small" data-action="buy-holding" data-id="${h.id}">+ Buy</button><button class="btn small" data-action="edit-holding" data-id="${h.id}">Edit</button><button class="btn small danger" data-action="del-holding" data-id="${h.id}" aria-label="Delete">✕</button></div></td></tr>`;
+      <td><div class="toolbar">${h.type === 'insurance' ? `<button class="btn small" data-action="premium-paid" data-id="${h.id}">Premium paid</button>` : ''}<button class="btn small" data-action="buy-holding" data-id="${h.id}">+ Buy</button><button class="btn small" data-action="edit-holding" data-id="${h.id}">Edit</button><button class="btn small danger" data-action="del-holding" data-id="${h.id}" aria-label="Delete">✕</button></div></td></tr>`;
   }).join('');
   const liab = state.liabilities.map((l) => `<tr><td><b>${esc(l.name)}</b></td><td class="r">${money(l.outstanding)}</td><td class="r">${pct(+l.rate)}</td><td class="r">${money(l.emi)}</td><td><div class="toolbar"><button class="btn small" data-action="edit-liab" data-id="${l.id}">Edit</button><button class="btn small danger" data-action="del-liab" data-id="${l.id}">✕</button></div></td></tr>`).join('');
   return `
@@ -267,7 +275,7 @@ pages.sips = () => {
       <td>${s.lastPaid === ym ? '<span class="status good"><span class="ink">Paid this month</span></span>' : '<span class="muted small">Not yet this month</span>'}</td>
       <td><div class="toolbar"><button class="btn small" data-action="sip-paid" data-id="${s.id}">Mark paid</button><button class="btn small" data-action="edit-sip" data-id="${s.id}">Edit</button><button class="btn small danger" data-action="del-sip" data-id="${s.id}">✕</button></div></td></tr>`;
   }).join('');
-  const total = state.sips.filter((s) => s.active !== false).reduce((a, s) => a + (+s.amount || 0), 0);
+  const total = state.sips.filter((s) => s.active !== false && s.kind !== 'rd').reduce((a, s) => a + (+s.amount || 0), 0);
   const avgStep = state.sips.length ? state.sips.reduce((a, s) => a + (+s.stepUpPct || 0), 0) / state.sips.length : 0;
   const proj = [10, 15, 20].map((y) => `<td class="r">${short(F.sipFutureValue(total, 12, y, avgStep))}</td>`).join('');
   return `
@@ -275,7 +283,7 @@ pages.sips = () => {
     <div class="toolbar"><button class="btn" data-action="export-ics">Add reminders to my calendar (.ics)</button><button class="btn" data-action="enable-notify">${state.settings.notifications ? 'Browser alerts on' : 'Turn on browser alerts'}</button><button class="btn primary" data-action="add-sip">+ Add SIP</button></div></div>
   <div class="card"><h2>Next ${Math.max(7, +state.settings.remindDaysAhead || 3)} days</h2>${upcomingList(upcoming(state, Math.max(7, +state.settings.remindDaysAhead || 3)))}</div>
   <div class="card"><div class="table-wrap">${state.sips.length ? `<table><thead><tr><th>SIP</th><th class="r">Amount</th><th class="r">Day</th><th>Next debit</th><th class="r">Step-up</th><th>This month</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No SIPs yet.</div>'}</div></div>
-  <div class="card"><h2>Where your SIPs can take you</h2><p class="muted small">Total ${money(total)}/month with an average ${pct(avgStep, 0)} yearly step-up, assuming 12% a year (illustrative; equity returns are not guaranteed).</p>
+  <div class="card"><h2>Where your SIPs can take you</h2><p class="muted small">Market SIPs total ${money(total)}/month (RD instalments excluded) with an average ${pct(avgStep, 0)} yearly step-up, assuming 12% a year (illustrative; equity returns are not guaranteed).</p>
     <table><thead><tr><th></th><th class="r">10 years</th><th class="r">15 years</th><th class="r">20 years</th></tr></thead><tbody><tr><td>Projected corpus</td>${proj}</tr></tbody></table>
     <p class="small muted">The .ics file adds monthly recurring events with alerts 2 days before each SIP and 3 days before each card due date. Import it into Google Calendar (Settings → Import), Apple Calendar or Outlook. Re-export when you add or change SIPs.</p></div>`;
 };
@@ -478,7 +486,7 @@ pages.settings = () => {
 };
 
 // ---------- entity forms ----------
-const holdingFields = () => [
+const holdingFields = (h) => [
   { key: 'name', label: 'Name', required: true, wide: true },
   { key: 'type', label: 'Type', type: 'select', options: Object.fromEntries(Object.entries(HOLDING_TYPES).map(([k, v]) => [k, v.label])) },
   { key: 'assetClass', label: 'Asset class', type: 'select', options: ASSET_CLASSES },
@@ -488,6 +496,14 @@ const holdingFields = () => [
   { key: 'invested', label: 'Total invested', type: 'number' },
   { key: 'startDate', label: 'First investment date', type: 'date', default: todayIso() },
   { key: 'schemeCode', label: 'AMFI scheme code (MFs)', hint: 'Enables live NAV refresh' },
+  { key: 'account', label: 'Held at (bank / broker / AMC)' },
+  { key: 'rate', label: 'Interest rate % (FD, RD, savings)', type: 'number' },
+  { key: 'maturityDate', label: 'Maturity date', type: 'date' },
+  ...(h && h.type === 'insurance' ? [
+    { key: 'premium', label: 'Premium amount', type: 'number' },
+    { key: 'premiumDue', label: 'Next premium due on', type: 'date' },
+    { key: 'sumAssured', label: 'Sum assured', type: 'number' },
+  ] : []),
 ];
 const sipFields = () => [
   { key: 'name', label: 'Fund / SIP name', required: true, wide: true },
@@ -537,7 +553,7 @@ const journalFields = () => [
 
 async function crud(coll, fieldsFn, title, id, prefill = {}) {
   const existing = id ? state[coll].find((x) => x.id === id) : null;
-  const vals = await openForm(`${existing ? 'Edit' : 'Add'} ${title}`, fieldsFn(), existing || prefill);
+  const vals = await openForm(`${existing ? 'Edit' : 'Add'} ${title}`, fieldsFn(existing), existing || prefill);
   if (!vals) return null;
   if (existing) Object.assign(existing, vals);
   else state[coll].push({ id: uid(), ...prefill, ...vals });
@@ -621,6 +637,213 @@ async function markSipPaid(id) {
   persist(); render(); toast('SIP logged.');
 }
 
+// ---------- Import data ----------
+let pending = null; // {fileName, source, kind, rows?, headerIdx?, mapping?, parsed, plan}
+
+const SOURCE_HINTS = [[/groww/i, 'Groww'], [/zerodha|kite|console/i, 'Zerodha'], [/upstox/i, 'Upstox'], [/angel/i, 'Angel One'], [/kuvera/i, 'Kuvera'], [/coin/i, 'Zerodha Coin'], [/dhan/i, 'Dhan']];
+const guessSource = (fileName) => (SOURCE_HINTS.find(([re]) => re.test(fileName)) || [null, 'report'])[1];
+
+function recomputePending() {
+  const p = pending;
+  if (p.rows) {
+    p.parsed = p.kind === 'trades'
+      ? I.tradesFromTable(p.rows, p.headerIdx, p.mapping)
+      : I.holdingsFromTable(p.rows, p.headerIdx, p.mapping, p.source);
+  }
+  p.plan = I.planImport(state, p.parsed, p.kind);
+  p.plan.forEach((r) => { r.selected = r.action !== 'skip'; });
+}
+
+async function handleImportFile(file) {
+  const name = file.name.toLowerCase();
+  try {
+    if (name.endsWith('.pdf')) {
+      return alert('PDF statements are password-protected and need casparser to read them. Run:\n\ncasparser your-cas.pdf -p PASSWORD -o cas.json\n\nthen import cas.json here. See the steps on this page.');
+    }
+    if (name.endsWith('.xls')) return alert('Old .xls format: open it and "Save as" .xlsx or CSV, then import that.');
+    if (name.endsWith('.json')) {
+      const json = JSON.parse(await file.text());
+      if (json.profile && json.holdings) {
+        if (!confirm('This is a Wealth OS backup. Restore it and replace everything in this browser?')) return;
+        state = Store.importJson(JSON.stringify(json)); persist(); render(); return toast('Backup restored.');
+      }
+      pending = { fileName: file.name, kind: 'holdings', parsed: I.parseCasparser(json) };
+      pending.source = pending.parsed.source;
+    } else {
+      const rows = name.endsWith('.xlsx') ? await I.readXlsx(await file.arrayBuffer()) : I.parseCsv(await file.text());
+      if (!rows.length) throw new Error('The file looks empty.');
+      const det = I.detectTableKind(rows);
+      pending = { fileName: file.name, source: guessSource(file.name), rows, ...det };
+    }
+    recomputePending();
+    render();
+    $('#import-preview')?.scrollIntoView({ behavior: 'smooth' });
+  } catch (e) {
+    console.error(e);
+    alert(`Could not read ${file.name}: ${e.message}`);
+  }
+}
+
+function previewHtml() {
+  if (!pending) return '';
+  const p = pending;
+  const header = p.rows ? p.rows[p.headerIdx] || [] : [];
+  const spec = p.kind === 'trades' ? I.TRADE_COLUMNS : I.HOLDING_COLUMNS;
+  const LABELS = { name: 'Name', isin: 'ISIN', qty: 'Quantity / units', avgPrice: 'Average buy price', invested: 'Invested / buy value', price: 'Current price / NAV', value: 'Current value', category: 'Category', folio: 'Folio', symbol: 'Symbol', date: 'Date', side: 'Buy / sell', charges: 'Charges', orderId: 'Order id' };
+  const mapping = p.rows ? `<details ${p.parsed.items.length ? '' : 'open'}><summary class="small"><b>Columns</b> (auto-detected; adjust if something looks wrong)</summary>
+    <div class="form-grid" style="margin-top:8px">
+      <label class="field"><span>File contains</span><select data-importkind><option value="holdings" ${p.kind === 'holdings' ? 'selected' : ''}>Holdings</option><option value="trades" ${p.kind === 'trades' ? 'selected' : ''}>Trades / order history</option></select></label>
+      <label class="field"><span>Header row (1 = first non-empty row)</span><input type="number" min="1" data-headerrow value="${p.headerIdx + 1}"></label>
+      <label class="field"><span>Source / broker</span><input data-importsource value="${esc(p.source)}"></label>
+      ${Object.keys(spec).map((f) => `<label class="field"><span>${esc(LABELS[f] || f)}</span><select data-map="${f}"><option value="-1">— none —</option>${header.map((h, i) => `<option value="${i}" ${p.mapping[f] === i ? 'selected' : ''}>${esc(String(h).slice(0, 40) || `Column ${i + 1}`)}</option>`).join('')}</select></label>`).join('')}
+    </div></details>` : '';
+  const rows = p.plan.map((r, i) => {
+    const it = r.item;
+    const badge = r.action === 'new' ? '<span class="badge">New</span>' : r.action === 'update' ? `<span class="badge" data-tip="Updates: ${esc(r.match.name)}">Update</span>` : '<span class="badge">Already imported</span>';
+    if (p.kind === 'trades') {
+      return `<tr><td><input type="checkbox" data-pick="${i}" ${r.selected ? 'checked' : ''} ${r.action === 'skip' ? 'disabled' : ''}></td><td>${badge}</td><td><b>${esc(it.symbol)}</b> <span class="muted small">${esc(it.side)}</span></td><td>${fmtDate(it.date)}</td><td class="r">${esc(it.qty)}</td><td class="r">${money(it.entry, 2)}</td><td class="r">${it.exit === '' ? '<span class="badge">Open</span>' : money(it.exit, 2)}</td><td class="r ${signCls(F.tradePnl(it))}">${F.tradePnl(it) === null ? '—' : money(F.tradePnl(it))}</td></tr>`;
+    }
+    return `<tr><td><input type="checkbox" data-pick="${i}" ${r.selected ? 'checked' : ''}></td><td>${badge}</td>
+      <td><b>${esc(it.name)}</b><div class="muted small">${esc(HOLDING_TYPES[it.type]?.label || it.type)}${it.account ? ` · ${esc(it.account)}` : ''}${it.folio ? ` · folio ${esc(it.folio)}` : ''}${it.txns?.length ? ` · ${it.txns.length} transactions` : ''}${it.note ? ` · ${esc(it.note)}` : ''}</div></td>
+      <td><select data-pickcls="${i}" style="width:auto">${Object.entries(ASSET_CLASSES).map(([k, l]) => `<option value="${k}" ${k === it.assetClass ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></td>
+      <td class="r">${(+it.units || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })}</td><td class="r">${+it.price ? money(it.price, 2) : '—'}</td><td class="r">${money(it.value || it.units * it.price)}</td><td class="r">${it.invested == null ? '<span class="muted small">unknown</span>' : money(it.invested)}</td></tr>`;
+  }).join('');
+  const sel = p.plan.filter((r) => r.selected && r.action !== 'skip').length;
+  return `<div class="card" id="import-preview"><div class="page-head" style="margin:0 0 8px"><div><h2 style="margin:0">Preview: ${esc(p.fileName)}</h2><div class="muted small">${esc(p.source)}${p.parsed.period ? ` · ${esc(p.parsed.period)}` : ''} · ${p.parsed.items.length} ${p.kind === 'trades' ? 'trades' : 'holdings'} found</div></div>
+    <div class="toolbar"><button class="btn" data-action="import-cancel">Cancel</button><button class="btn primary" data-action="import-apply" ${sel ? '' : 'disabled'}>Import ${sel} selected</button></div></div>
+    ${p.parsed.warnings?.length ? `<div class="banner small"><span class="status warning"><span class="ink">Check</span></span> ${p.parsed.warnings.map(esc).join('<br>')}</div>` : ''}
+    ${p.parsed.skipped?.length ? `<div class="small muted">Skipped: ${p.parsed.skipped.slice(0, 8).map(esc).join(', ')}${p.parsed.skipped.length > 8 ? ` and ${p.parsed.skipped.length - 8} more` : ''}</div>` : ''}
+    ${mapping}
+    <div class="table-wrap" style="margin-top:10px">${p.plan.length ? (p.kind === 'trades'
+      ? `<table><thead><tr><th></th><th></th><th>Symbol</th><th>Entry date</th><th class="r">Qty</th><th class="r">Entry</th><th class="r">Exit</th><th class="r">P&amp;L</th></tr></thead><tbody>${rows}</tbody></table>`
+      : `<table><thead><tr><th></th><th></th><th>Holding</th><th>Class</th><th class="r">Units</th><th class="r">Price</th><th class="r">Value</th><th class="r">Invested</th></tr></thead><tbody>${rows}</tbody></table>`)
+      : '<div class="empty">Nothing recognised yet. Check the header row and column choices above.</div>'}</div>
+    <p class="small muted">"Update" replaces units, price and (if known) cost on the matching holding, so importing a newer statement later refreshes it instead of duplicating. Nothing is saved until you press Import.</p></div>`;
+}
+
+const has = (pred) => state.holdings.some(pred);
+const tick = (ok, label = 'Added') => (ok ? `<span class="status good"><span class="ink">${label}</span></span>` : '<span class="status info"><span class="ink">To do</span></span>');
+
+pages.import = () => {
+  const casCount = state.holdings.filter((h) => String(h.importKey || '').startsWith('cas:')).length;
+  const dematCount = state.holdings.filter((h) => String(h.importKey || '').startsWith('demat:')).length;
+  const step = (title, status, body, actions = '') => `<li><div style="width:92px;flex:none">${status}</div><div class="grow"><b>${title}</b><div class="small muted">${body}</div></div><div class="toolbar">${actions}</div></li>`;
+  return `
+  <div class="page-head"><div><h1>Import your real data</h1><div class="muted">Statements and reports are read here, in your browser. Nothing is uploaded anywhere.</div></div>
+    <label class="btn primary">Choose file (.json, .csv, .xlsx)<input type="file" accept=".json,.csv,.xlsx,.xls,.pdf,application/json,text/csv" data-importfile hidden></label></div>
+  <div class="card" data-dropzone style="border-style:dashed;text-align:center"><b>Drop a file here</b><div class="small muted">casparser JSON (CAMS/KFintech or NSDL/CDSL statement) · broker holdings report · tradebook / order history · Wealth OS backup</div></div>
+  ${previewHtml()}
+  <div class="card"><h2>Your accounts</h2><ul class="list">
+    ${step('Mutual funds (SBI MF and funds bought on Groww)', tick(casCount, `${casCount} funds`),
+      'Best source: the CAMS + KFintech consolidated statement (CAS). It has every folio, every SIP instalment and the exact cost. Steps below.')}
+    ${step('Groww stocks and ETFs', tick(dematCount || has((h) => /groww/i.test(h.account || '')), dematCount ? `${dematCount} items` : 'Added'),
+      'Either the CDSL depository statement through casparser (exact units, no buy price), or Groww\'s stock holdings report (.xlsx, includes your average buy price). Importing both is fine: the second updates the first.')}
+    ${step('Groww trades', tick(state.trades.some((t) => t.importKey)), 'Export the order history / tradebook from Groww reports and drop it here. Buys and sells are paired into trades for the Trading journal.')}
+    ${step('NPS', tick(has((h) => h.type === 'nps')), 'Included in the NSDL/CDSL statement when your PRAN is linked to your PAN; otherwise add it by hand from the CRA app (Protean / KFintech / CAMS).', '<button class="btn small" data-action="quick" data-kind="nps">Add by hand</button>')}
+    ${step('EPF', tick(has((h) => h.type === 'epf')), 'No statement API. Take the total balance from the EPFO passbook (passbook.epfindia.gov.in or the UMANG app) and update it a few times a year.', '<button class="btn small" data-action="quick" data-kind="epf">Add</button>')}
+    ${step('Fixed deposits', tick(has((h) => h.type === 'fd')), 'From YONO / net banking: principal, rate, maturity date. You get a reminder before it matures.', '<button class="btn small" data-action="quick" data-kind="fd">Add FD</button>')}
+    ${step('Recurring deposit', tick(has((h) => h.type === 'rd')), 'Balance, monthly instalment and debit day. The instalment joins your monthly reminders.', '<button class="btn small" data-action="quick" data-kind="rd">Add RD</button>')}
+    ${step('Savings account', tick(has((h) => h.type === 'cash')), 'Current balance. Counts towards your emergency fund.', '<button class="btn small" data-action="quick" data-kind="savings">Add</button>')}
+    ${step('SBI Life policy', tick(has((h) => h.type === 'insurance')), 'Fund value (ULIP) or surrender value (endowment), premiums paid so far, premium due date and sum assured. Reminders come before each premium.', '<button class="btn small" data-action="quick" data-kind="insurance">Add policy</button>')}
+    ${step('SBI credit cards (2)', tick(state.cards.length >= 2, `${state.cards.length} cards`), 'Limit, statement day and due date are on the monthly statement; add your reward rates by category.', '<button class="btn small" data-action="quick" data-kind="card">Add card</button>')}
+  </ul></div>
+  <div class="grid two">
+    <div class="card"><h2>Mutual funds: the CAS route (about 10 minutes)</h2><ol class="small">
+      <li>Go to <b>camsonline.com</b> → Investors → Statements → <b>CAS – CAMS+KFintech</b>. Choose <b>Detailed</b>, period <b>Specific period</b> from your first investment until today, with zero-balance folios. Set a PDF password. It arrives by email in a few minutes.</li>
+      <li>On a laptop, install casparser once: <code>pip install casparser</code></li>
+      <li>Run: <code>casparser cas.pdf -p YOUR_PASSWORD -o cas.json</code></li>
+      <li>Drop <b>cas.json</b> on this page, check the preview, press Import.</li>
+      <li>Repeat monthly or quarterly; holdings update in place.</li></ol>
+      <p class="small muted">Your phone can't run casparser. Do this step on a laptop, then move the data across with a Wealth OS backup (Settings → Export, then Import on the phone).</p></div>
+    <div class="card"><h2>Stocks and NPS: the depository statement</h2><ol class="small">
+      <li>CDSL sends a monthly consolidated statement (CAS) by email to the address on your demat account; you can also request it on <b>cdslindia.com</b> (or <b>nsdl.co.in</b>). Groww demat accounts are with CDSL.</li>
+      <li>Run the same command: <code>casparser cdsl-cas.pdf -p PASSWORD -o demat.json</code> (the password is usually your PAN).</li>
+      <li>Import <b>demat.json</b>: stocks, ETFs, demat mutual funds and NPS (when present) come in.</li>
+      <li>For your <b>buy prices</b>, also import Groww's stock holdings report (.xlsx). Groww's menus change; look for the reports section of your profile and pick the holdings statement and the order history.</li></ol></div>
+  </div>`;
+};
+
+const quickForms = {
+  epf: { title: 'Add EPF', fields: [
+    { key: 'value', label: 'Total balance (employee + employer + interest)', type: 'number', required: true },
+    { key: 'invested', label: 'Total contributions so far (optional)', type: 'number', hint: 'Leave blank if unsure' },
+    { key: 'startDate', label: 'Joined EPF on', type: 'date' }],
+    make: (v) => ({ name: 'EPF', type: 'epf', assetClass: 'debt', account: 'EPFO' }) },
+  nps: { title: 'Add NPS', fields: [
+    { key: 'name', label: 'Account', default: 'NPS Tier I' },
+    { key: 'value', label: 'Current value', type: 'number', required: true },
+    { key: 'invested', label: 'Total contributions so far', type: 'number' },
+    { key: 'equityPct', label: 'Equity share % (scheme E)', type: 'number', default: 50, hint: 'The rest counts as debt' },
+    { key: 'startDate', label: 'Started on', type: 'date' }],
+    make: (v) => ({ type: 'nps', assetClass: 'equity', account: 'NPS' }) },
+  fd: { title: 'Add fixed deposit', fields: [
+    { key: 'name', label: 'Name', default: 'SBI FD' },
+    { key: 'invested', label: 'Principal', type: 'number', required: true },
+    { key: 'value', label: 'Value today (principal + interest so far)', type: 'number', hint: 'Leave blank to use the principal' },
+    { key: 'rate', label: 'Interest rate % / yr', type: 'number' },
+    { key: 'startDate', label: 'Opened on', type: 'date', default: todayIso() },
+    { key: 'maturityDate', label: 'Matures on', type: 'date' }],
+    make: () => ({ type: 'fd', assetClass: 'debt', account: 'SBI' }) },
+  rd: { title: 'Add recurring deposit', fields: [
+    { key: 'name', label: 'Name', default: 'SBI RD' },
+    { key: 'amount', label: 'Monthly instalment', type: 'number', required: true },
+    { key: 'day', label: 'Debit day of month', type: 'number', default: 10 },
+    { key: 'invested', label: 'Instalments paid so far (total)', type: 'number' },
+    { key: 'value', label: 'Balance today', type: 'number' },
+    { key: 'rate', label: 'Interest rate % / yr', type: 'number' },
+    { key: 'startDate', label: 'Opened on', type: 'date' },
+    { key: 'maturityDate', label: 'Matures on', type: 'date' }],
+    make: () => ({ type: 'rd', assetClass: 'debt', account: 'SBI' }) },
+  savings: { title: 'Add savings account', fields: [
+    { key: 'name', label: 'Name', default: 'SBI Savings' },
+    { key: 'value', label: 'Balance today', type: 'number', required: true },
+    { key: 'rate', label: 'Interest rate % / yr', type: 'number', default: 2.5 }],
+    make: (v) => ({ type: 'cash', assetClass: 'cash', account: 'SBI' }) },
+  insurance: { title: 'Add insurance policy', fields: [
+    { key: 'name', label: 'Policy name', default: 'SBI Life Smart', wide: true },
+    { key: 'policyKind', label: 'Kind', type: 'select', options: { ulip: 'ULIP (market-linked fund value)', endowment: 'Endowment / savings / money-back', term: 'Pure term (no maturity value)' } },
+    { key: 'policyClass', label: 'ULIP fund mostly in', type: 'select', options: { equity: 'Equity', debt: 'Debt / balanced' }, hint: 'Only for ULIPs' },
+    { key: 'value', label: 'Fund value / surrender value today', type: 'number', hint: 'From the SBI Life app or annual statement; 0 for term' },
+    { key: 'invested', label: 'Premiums paid so far (total)', type: 'number' },
+    { key: 'premium', label: 'Premium amount', type: 'number' },
+    { key: 'premiumFreq', label: 'Premium frequency', type: 'select', options: { 12: 'Yearly', 6: 'Half-yearly', 3: 'Quarterly', 1: 'Monthly' } },
+    { key: 'premiumDue', label: 'Next premium due on', type: 'date' },
+    { key: 'sumAssured', label: 'Sum assured (life cover)', type: 'number' },
+    { key: 'startDate', label: 'Policy started on', type: 'date' },
+    { key: 'maturityDate', label: 'Matures on', type: 'date' }],
+    make: (v) => ({ type: 'insurance', assetClass: v.policyKind === 'ulip' ? v.policyClass || 'equity' : 'debt', account: 'SBI Life' }) },
+};
+
+async function quickAdd(kind) {
+  if (kind === 'card') {
+    return crud('cards', cardFields, 'card', null, { name: `SBI Card ${state.cards.filter((c) => /sbi/i.test(c.bank || '')).length + 1}`, bank: 'SBI Card', dueDays: 20, rewards: 'online:2.5, other:1' });
+  }
+  const q = quickForms[kind];
+  const v = await openForm(q.title, q.fields, {});
+  if (!v) return;
+  const base = q.make(v);
+  const h = {
+    id: uid(), name: v.name || base.name, ...base, units: 0, price: 0,
+    value: +v.value || +v.invested || 0, invested: v.invested === '' || v.invested == null ? +v.value || 0 : +v.invested,
+    startDate: v.startDate || '', txns: [], rate: v.rate ?? '', maturityDate: v.maturityDate || '',
+  };
+  if (kind === 'insurance') Object.assign(h, { policyKind: v.policyKind, premium: +v.premium || 0, premiumFreq: +v.premiumFreq || 12, premiumDue: v.premiumDue || '', sumAssured: +v.sumAssured || 0 });
+  if (kind === 'nps' && +v.equityPct < 100 && +v.equityPct >= 0) {
+    // split into equity and debt parts so allocation is right
+    const e = (+v.equityPct || 0) / 100;
+    const debt = { ...h, id: uid(), name: `${h.name} (C+G debt)`, assetClass: 'debt', value: h.value * (1 - e), invested: h.invested * (1 - e) };
+    Object.assign(h, { name: `${h.name} (E equity)`, value: h.value * e, invested: h.invested * e });
+    if (h.startDate && h.invested) h.txns = [{ date: h.startDate, amount: h.invested, units: 0 }];
+    if (debt.startDate && debt.invested) debt.txns = [{ date: debt.startDate, amount: debt.invested, units: 0 }];
+    state.holdings.push(h, debt);
+  } else {
+    if (h.startDate && h.invested && kind !== 'savings') h.txns = [{ date: h.startDate, amount: h.invested, units: 0 }];
+    state.holdings.push(h);
+  }
+  if (kind === 'rd' && +v.amount) state.sips.push({ id: uid(), kind: 'rd', name: `${h.name} instalment`, holdingId: h.id, amount: +v.amount, day: +v.day || 10, stepUpPct: 0, active: true, lastPaid: null });
+  persist(); render(); toast(`${q.title.replace('Add ', '')} added.`);
+}
+
 // ---------- events ----------
 const actions = {
   'toggle-nav': () => $('#nav').classList.toggle('open'),
@@ -685,6 +908,23 @@ const actions = {
     state._lessonId = null;
     persist(); render(); toast('Nice — lesson done. See you tomorrow.');
   },
+  quick: (el) => quickAdd(el.dataset.kind),
+  'premium-paid': async (el) => {
+    const h = state.holdings.find((x) => x.id === el.dataset.id);
+    const v = await openForm(`Premium paid: ${h.name}`, [{ key: 'date', label: 'Paid on', type: 'date' }, { key: 'amount', label: 'Amount', type: 'number' }], { date: todayIso(), amount: h.premium || '' }, { okLabel: 'Record' });
+    if (!v) return;
+    h.txns.push({ date: v.date, amount: +v.amount, units: 0 });
+    h.invested = (+h.invested || 0) + +v.amount;
+    if (h.premiumDue) { const d = F.parseDate(h.premiumDue); d.setMonth(d.getMonth() + (+h.premiumFreq || 12)); h.premiumDue = F.isoDate(d); }
+    persist(); render(); toast('Premium recorded. Update the fund value when the next statement arrives.');
+  },
+  'import-cancel': () => { pending = null; render(); },
+  'import-apply': () => {
+    const r = I.applyImport(state, pending.plan, pending.kind, uid);
+    const what = pending.kind === 'trades' ? 'trades' : 'holdings';
+    pending = null; persist(); render();
+    toast(`Imported: ${r.added} new, ${r.updated} updated ${what}.`);
+  },
   'preset-alloc': () => {
     const presets = {
       conservative: { equity: 35, debt: 45, gold: 10, cash: 10, real_estate: 0, alt: 0 },
@@ -709,6 +949,13 @@ document.addEventListener('click', (e) => {
   if (el.tagName === 'A' && el.dataset.action !== 'open-lesson') e.preventDefault();
   actions[el.dataset.action](el);
 });
+document.addEventListener('dragover', (e) => { if (e.target.closest?.('[data-dropzone]')) e.preventDefault(); });
+document.addEventListener('drop', (e) => {
+  if (!e.target.closest?.('[data-dropzone]')) return;
+  e.preventDefault();
+  const f = e.dataTransfer.files[0];
+  if (f) handleImportFile(f);
+});
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'mf-q') mfSearch(); });
 
 // inputs that update live (calculators, settings)
@@ -722,7 +969,15 @@ document.addEventListener('change', (e) => {
     const file = t.files[0];
     if (!file) return;
     file.text().then((txt) => { try { state = Store.importJson(txt); persist(); render(); toast('Backup restored.'); } catch (err) { alert(err.message); } });
-  } else if (t.matches('[data-cardcat]')) { state._cardCat = t.value; render(); }
+  }
+  else if (t.matches('[data-importfile]')) { if (t.files[0]) handleImportFile(t.files[0]); t.value = ''; }
+  else if (t.matches('[data-importkind]') && pending) { pending.kind = t.value; const spec = t.value === 'trades' ? I.TRADE_COLUMNS : I.HOLDING_COLUMNS; pending.headerIdx = I.findHeaderRow(pending.rows, spec); pending.mapping = I.detectColumns(pending.rows[pending.headerIdx].map(String), spec); recomputePending(); render(); }
+  else if (t.matches('[data-headerrow]') && pending) { pending.headerIdx = Math.max(0, Math.min(pending.rows.length - 1, +t.value - 1)); pending.mapping = I.detectColumns(pending.rows[pending.headerIdx].map(String), pending.kind === 'trades' ? I.TRADE_COLUMNS : I.HOLDING_COLUMNS); recomputePending(); render(); }
+  else if (t.matches('[data-importsource]') && pending) { pending.source = t.value; recomputePending(); render(); }
+  else if (t.dataset.map !== undefined && pending) { pending.mapping[t.dataset.map] = +t.value; recomputePending(); render(); }
+  else if (t.dataset.pick !== undefined && pending) { pending.plan[+t.dataset.pick].selected = t.checked; render(); }
+  else if (t.dataset.pickcls !== undefined && pending) { pending.plan[+t.dataset.pickcls].item.assetClass = t.value; }
+  else if (t.matches('[data-cardcat]')) { state._cardCat = t.value; render(); }
   else if (t.matches('[data-carddate]')) { state._cardDate = t.value; render(); }
   else if (t.matches('[data-jf]')) { state._jf = t.value; render(); }
   else if (t.dataset.calc) { state._calc = { ...(state._calc || { monthly: 10000, rate: 12, years: 15, step: 10, lump: 0 }), [t.dataset.calc]: +t.value }; render(); }

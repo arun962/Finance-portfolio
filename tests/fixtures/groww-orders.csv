@@ -1,0 +1,4 @@
+Stock name,Symbol,ISIN,Type,Quantity,Value,Exchange,Exchange Order Id,Execution date and time,Order status
+Tata Motors,TATAMOTORS,INE155A01022,BUY,10,"7,000.00",NSE,1,05-01-2026 10:15 AM,Executed
+Tata Motors,TATAMOTORS,INE155A01022,SELL,10,"7,600.00",NSE,2,20-01-2026 02:30 PM,Executed
+Tata Motors,TATAMOTORS,INE155A01022,BUY,5,"3,500.00",NSE,3,21-01-2026 09:30 AM,Cancelled

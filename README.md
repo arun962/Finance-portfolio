@@ -14,6 +14,7 @@ A private, local-first wealth dashboard for an Indian investor: portfolio tracke
 | **Trading** | Trade journal with P&L and R-multiples, win rate, expectancy, profit factor, losing streaks, a 1%-risk position-size calculator and your pre-trade checklist. |
 | **Learn daily** | 31 short lessons (foundations, mutual funds, strategy, tax, products, credit cards, trading, behaviour, retirement), each with an action and a quiz; tracks a streak. |
 | **Thoughts** | Investment theses, monthly reviews, ideas and mistakes, with tags and filters. |
+| **Import data** | Reads your real statements in the browser: **casparser JSON** of the CAMS+KFintech CAS (every mutual-fund folio with full transactions and exact cost) and of the NSDL/CDSL depository CAS (demat stocks, ETFs, demat MFs, bonds and NPS); **broker holdings reports** (CSV or .xlsx, e.g. Groww, Zerodha Console) with auto-detected columns; **tradebooks / order history** paired into round-trip trades. Preview before saving; re-imports update in place; the same shares from two sources are merged. Quick-add forms for EPF, NPS, FD, RD (with instalment reminder), savings, insurance policies (premium and maturity reminders) and credit cards. |
 | **Settings** | Profile (income, expenses, insurance), target allocation with presets, trading rules, reminders, JSON backup/restore, demo data. |
 
 The suggestions engine checks: high-interest debt, emergency fund, savings rate, term/health cover, allocation drift (≥5 pts), concentration, Regular-plan funds, card utilisation and fee waivers, under-funded goals, goals too close to be in equity, losing streaks and negative trading expectancy, trading capital vs net worth, and your learning streak.
@@ -30,13 +31,22 @@ python3 -m http.server 8080
 
 Click **load demo data** on the dashboard to explore, then **Settings → Erase everything** and add your own. To use it on your phone, host the folder anywhere static (GitHub Pages, Netlify, Cloudflare Pages). Your data still never leaves the device.
 
+## Getting your real data in
+
+1. **Mutual funds:** request a *Detailed* CAS from camsonline.com (CAMS+KFintech), then on a laptop: `pip install casparser` and `casparser cas.pdf -p PASSWORD -o cas.json`. Drop `cas.json` on *Import data*.
+2. **Demat stocks and NPS:** the monthly CDSL/NSDL CAS, same command, import the JSON. Add your broker's holdings report (.xlsx/.csv) for average buy prices.
+3. **Trades:** your broker's order history / tradebook export.
+4. **Everything else** (EPF, FD, RD, savings, insurance policies, credit cards): the quick-add buttons on *Import data*.
+
+Statements never leave your browser. Personal fields in them (PAN, email, address, phone) are not stored.
+
 ## Tests
 
 ```bash
 npm test
 ```
 
-Covers the finance maths in `js/finance.js`: SIP future value (matches the usual Indian SIP calculators), step-up SIPs, required SIP, XIRR, month-end date clamping, credit-card interest-free periods, position sizing, trade stats, rebalancing and EMI.
+Covers the importers (casparser CAMS and CDSL JSON generated from casparser 1.5's own models, an .xlsx holdings report, Groww/Zerodha-style CSVs, FIFO cost, de-duplication) and the finance maths in `js/finance.js`: SIP future value (matches the usual Indian SIP calculators), step-up SIPs, required SIP, XIRR, month-end date clamping, credit-card interest-free periods, position sizing, trade stats, rebalancing and EMI.
 
 ## Layout
 
@@ -47,10 +57,13 @@ js/finance.js         pure finance maths (tested)
 js/store.js           state, localStorage, backup, .ics calendar export, demo data
 js/insights.js        portfolio summary, goal status, reminders, suggestions
 js/lessons.js         daily lessons + quizzes
+js/importers.js       casparser JSON, CSV/XLSX readers, column detection, tradebook pairing, merge logic (tested)
+sw.js, manifest.webmanifest, icons/   installable phone app, works offline
+.github/workflows/pages.yml           tests + GitHub Pages deploy
 js/app.js             UI and routing
 docs/wealth-playbook.md       the strategy and routines behind the app
 docs/open-source-landscape.md Ghostfolio, Wealthfolio, Paisa, casparser, Firefly III… and how they fit
-tests/finance.test.mjs
+tests/                finance and importer tests, with casparser/Groww/Zerodha-style fixtures
 ```
 
 ## Privacy

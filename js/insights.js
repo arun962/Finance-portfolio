@@ -1,5 +1,5 @@
 // Portfolio computations and rule-based suggestions. Educational, not personalised advice.
-import { xirr, isoDate, clampedDate, rebalancePlan, requiredSip, inflate, lumpsumFV, sipFutureValue, tradeStats, nextMonthlyOccurrence, daysBetween } from './finance.js';
+import { xirr, isoDate, parseDate, clampedDate, rebalancePlan, requiredSip, inflate, lumpsumFV, sipFutureValue, tradeStats, nextMonthlyOccurrence, daysBetween } from './finance.js';
 import { ASSET_CLASSES } from './store.js';
 
 export function holdingValue(h) {
@@ -10,7 +10,8 @@ export function holdingValue(h) {
 export function holdingXirr(h, today = new Date()) {
   const txns = (h.txns || []).filter((t) => t.date && +t.amount);
   if (!txns.length) return NaN;
-  const cfs = txns.map((t) => ({ date: t.date, amount: -Math.abs(+t.amount) }));
+  // txn.amount > 0: money put in; < 0: money taken out (redemption, dividend payout)
+  const cfs = txns.map((t) => ({ date: t.date, amount: -(+t.amount) }));
   cfs.push({ date: isoDate(today), amount: holdingValue(h) });
   return xirr(cfs);
 }
@@ -22,10 +23,17 @@ export function summary(state) {
   const cardDebt = state.cards.reduce((s, c) => s + (+c.outstanding || 0), 0);
   const byClass = Object.fromEntries(Object.keys(ASSET_CLASSES).map((k) => [k, 0]));
   for (const h of state.holdings) byClass[h.assetClass || 'alt'] = (byClass[h.assetClass || 'alt'] || 0) + holdingValue(h);
+  // Portfolio XIRR only over holdings that have dated cash flows, so undated ones don't inflate it.
   const allCfs = [];
-  for (const h of state.holdings) for (const t of h.txns || []) if (t.date && +t.amount) allCfs.push({ date: t.date, amount: -Math.abs(+t.amount) });
-  if (allCfs.length) allCfs.push({ date: isoDate(new Date()), amount: assets });
-  const sipMonthly = state.sips.filter((s) => s.active !== false).reduce((s, x) => s + (+x.amount || 0), 0);
+  let tracked = 0;
+  for (const h of state.holdings) {
+    const t = (h.txns || []).filter((x) => x.date && +x.amount);
+    if (!t.length) continue;
+    tracked += holdingValue(h);
+    for (const x of t) allCfs.push({ date: x.date, amount: -(+x.amount) });
+  }
+  if (allCfs.length) allCfs.push({ date: isoDate(new Date()), amount: tracked });
+  const sipMonthly = state.sips.filter((s) => s.active !== false && s.kind !== 'rd').reduce((s, x) => s + (+x.amount || 0), 0);
   return {
     assets, invested, loans, cardDebt,
     liabilities: loans + cardDebt,
@@ -65,6 +73,16 @@ export function upcoming(state, days = 7, today = new Date()) {
     const d = nextMonthlyOccurrence(+c.dueDay, today);
     const inDays = daysBetween(today, d);
     if (inDays <= days) out.push({ kind: 'card', ref: c, date: d, inDays, title: `Pay ${c.name} in full`, amount: +c.outstanding });
+  }
+  for (const h of state.holdings) {
+    if (h.premiumDue) {
+      const inDays = daysBetween(today, h.premiumDue);
+      if (inDays >= -15 && inDays <= Math.max(days, 15)) out.push({ kind: 'premium', ref: h, date: parseDate(h.premiumDue), inDays, title: `Premium: ${h.name}`, amount: +h.premium || 0 });
+    }
+    if (h.maturityDate) {
+      const inDays = daysBetween(today, h.maturityDate);
+      if (inDays >= 0 && inDays <= Math.max(days, 15)) out.push({ kind: 'maturity', ref: h, date: parseDate(h.maturityDate), inDays, title: `${h.name} matures`, amount: holdingValue(h) });
+    }
   }
   return out.sort((a, b) => a.inDays - b.inDays);
 }
@@ -108,8 +126,10 @@ export function insights(state, today = new Date()) {
   // Insurance
   if (+p.monthlyIncome > 0) {
     const annual = p.monthlyIncome * 12;
-    if (!(+p.termCover > 0)) add('serious', 'No term insurance recorded', `If anyone depends on your income, consider pure term cover of about ${fmtL(annual * 10, cur)}–${fmtL(annual * 15, cur)}.`, 'settings');
-    else if (+p.termCover < annual * 10) add('warning', 'Term cover may be low', `${fmtL(p.termCover, cur)} is ${(p.termCover / annual).toFixed(1)}× annual income; 10–15× is the usual guide.`, 'settings');
+    const policyCover = state.holdings.filter((h) => h.type === 'insurance').reduce((a, h) => a + (+h.sumAssured || 0), 0);
+    const cover = (+p.termCover || 0) + policyCover;
+    if (!(cover > 0)) add('serious', 'No term insurance recorded', `If anyone depends on your income, consider pure term cover of about ${fmtL(annual * 10, cur)}–${fmtL(annual * 15, cur)}.`, 'settings');
+    else if (cover < annual * 10) add('warning', 'Life cover may be low', `${fmtL(cover, cur)} (term cover${policyCover ? ' + policy sum assured' : ''}) is ${(cover / annual).toFixed(1)}× annual income; 10–15× is the usual guide. Pure term insurance is the cheapest way to add cover.`, 'settings');
     if (!(+p.healthCover > 0)) add('serious', 'No health insurance recorded', 'A family-floater health policy (plus a super top-up) protects your investments from a hospital bill.', 'settings');
   }
 
@@ -131,7 +151,8 @@ export function insights(state, today = new Date()) {
   // Concentration
   for (const h of state.holdings) {
     const v = holdingValue(h);
-    if (investable > 0 && v / investable > 0.25 && !['epf', 'ppf', 'cash', 'real_estate'].includes(h.type) && h.type !== 'mutual_fund') {
+    // only single securities carry concentration risk (funds, deposits, EPF/NPS and policies are already pooled)
+    if (investable > 0 && v / investable > 0.25 && ['stock', 'crypto', 'other'].includes(h.type)) {
       add('warning', `Concentration: ${h.name} is ${((v / investable) * 100).toFixed(0)}% of assets`, 'A single stock or instrument above ~10–25% adds risk you are not paid for.', 'holdings');
     }
   }
@@ -177,6 +198,26 @@ export function insights(state, today = new Date()) {
     if (closed.length >= 10 && ts.expectancy < 0) add('warning', 'Negative trading expectancy', `Over ${closed.length} trades you lose about ${fmtL(-ts.expectancy, cur)} per trade. Reduce size or pause.`, 'trading');
     if (+p.tradingCapital > 0 && S.netWorth > 0 && p.tradingCapital / S.netWorth > 0.1) add('warning', 'Trading capital is over 10% of net worth', 'Keep speculative capital a small satellite of long-term wealth.', 'trading');
   }
+
+  // Deposits, policies, imports
+  for (const h of state.holdings) {
+    if (h.maturityDate) {
+      const d = daysBetween(today, h.maturityDate);
+      if (d >= 0 && d <= 30) add('warning', `${h.name} matures in ${d} day(s)`, 'Decide where the money goes before it auto-renews: an emergency-fund top-up, a goal, or your target allocation.', 'holdings');
+    }
+    if (h.premiumDue) {
+      const d = daysBetween(today, h.premiumDue);
+      if (d >= -15 && d <= 30) add(d < 0 ? 'serious' : 'warning', d < 0 ? `Premium overdue: ${h.name}` : `Premium due in ${d} day(s): ${h.name}`, `${fmtL(+h.premium || 0, cur)}. A lapsed policy can lose cover and benefits; pay within the grace period.`, 'holdings');
+    }
+    if (h.type === 'insurance' && (h.policyKind === 'ulip' || h.policyKind === 'endowment')) {
+      const x = holdingXirr(h, today);
+      add('info', `Check what ${h.name} really earns`, `${Number.isFinite(x) ? `Its return so far works out to about ${x.toFixed(1)}% a year. ` : 'Record each premium (Holdings → Premium paid) to see its real return. '}${h.policyKind === 'ulip' ? 'ULIPs carry charges and a 5-year lock-in' : 'Endowment plans typically return 4–6%'}; compare with term cover plus an index fund before buying more. Don't surrender in a hurry: check the surrender value and charges first.`, 'holdings');
+    }
+  }
+  const unknownCost = state.holdings.filter((h) => h.costUnknown);
+  if (unknownCost.length) add('info', `${unknownCost.length} holding(s) without a buy cost`, 'Gains look like zero for these. Import your broker holdings report (it has average buy prices) or edit them.', 'import');
+  const imported = state.holdings.filter((h) => h.lastImported);
+  if (imported.length && imported.every((h) => daysBetween(h.lastImported, today) > 45)) add('info', 'Imported data is over 45 days old', 'Download a fresh CAS / depository statement and import it to refresh units and costs.', 'import');
 
   // Learning streak
   const last = state.learning.lastDate;
