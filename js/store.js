@@ -63,6 +63,7 @@ export function emptyState() {
     learning: { completed: [], lastDate: null, streak: 0, quiz: {} },
     history: [], // [{date, netWorth, invested}]
     settings: { remindDaysAhead: 3, notifications: false },
+    setup: { have: [], skipped: [] }, // guided setup: account kinds you said you have
   };
 }
 
@@ -84,6 +85,7 @@ export function migrate(s) {
   out.profile.targetAllocation = { ...base.profile.targetAllocation, ...((s.profile || {}).targetAllocation || {}) };
   out.learning = { ...base.learning, ...(s.learning || {}) };
   out.settings = { ...base.settings, ...(s.settings || {}) };
+  out.setup = { ...base.setup, ...(s.setup || {}) };
   for (const k of ['holdings', 'liabilities', 'sips', 'goals', 'cards', 'trades', 'journal', 'history']) {
     if (!Array.isArray(out[k])) out[k] = [];
   }

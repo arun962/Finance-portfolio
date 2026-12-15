@@ -1,20 +1,22 @@
 # Wealth OS
 
-A private, local-first wealth dashboard for an Indian investor: portfolio tracker, SIP reminders, goal planner, credit-card optimiser, trading journal, daily finance lessons and an investment journal, in one static web page. No server, no account: your data stays in your browser.
+A private, local-first wealth dashboard for an Indian investor: portfolio tracker, SIP reminders, goal planner, credit-card optimiser, trading journal, daily finance lessons and an investment journal, in one static web page built for the phone (bottom tab bar, installable, works offline). No server, no account: your data stays in your browser.
 
 ## What's inside
 
 | Section | What it does |
 |---|---|
-| **Dashboard** | Net worth, invested vs current, portfolio XIRR, monthly SIP total, upcoming SIP debits and card bills, ranked suggestions, allocation actual vs target, net-worth trend, goal progress. |
-| **Holdings** | Mutual funds, stocks, ETFs, EPF, PPF, NPS, FDs, gold, cash, real estate, crypto, loans. Per-holding XIRR from your purchases. **Live NAVs** and fund search through the free [mfapi.in](https://www.mfapi.in) API. |
-| **SIPs & reminders** | SIP list with next debit dates, "mark paid" (logs units into the linked holding), browser alerts, and a **calendar export (.ics)** with recurring events and alerts for every SIP and card due date: import it into Google Calendar to get phone reminders. |
+| **Home** | Net worth, gain and yearly return at a glance, then a short **To do** list: overdue or upcoming SIPs, card bills and premiums with one-tap *Mark paid*, balances due for an update, statements to refresh, and only the important suggestions. Later this month, goals, today's lesson; details fold away. |
+| **Guided setup** | Tick what you have (mutual funds, stocks, EPF, NPS, PPF, FDs, RD, savings, insurance, cards, loans, gold); then one step per account: a one-tap statement import with short phone instructions, or a short form with "where to find it". Add several of a kind (e.g. two cards); skip and come back. |
+| **Monthly update** | One screen, about 2 minutes: pick this month's statements, then type today's figure for every balance only you can update (EPF, NPS, PPF, deposits, savings, policies, card and loan balances), oldest first, with where to find each. Fund prices refresh by themselves once a day. |
+| **Investments** | Grouped (mutual funds, stocks, retirement, deposits, insurance, other) with group totals; tap a holding for units, price, invested, gain, yearly return (XIRR) and actions. Live NAVs and fund search through the free [mfapi.in](https://www.mfapi.in) API. Loans. |
+| **Reminders** | Next 30 days, your SIPs with *Mark paid* (logs the instalment into its holding), and **Add to my calendar**: one .ics file with recurring events and alerts for every SIP, card due date and premium, for phone reminders when the app is closed. |
 | **Planner** | Goals with inflation (SIP needed vs your SIP), step-up SIP calculator, rebalancing plan (with optional new money), financial-independence number, emergency-fund months. |
 | **Credit cards** | "Which card should I swipe?" by category and date (reward rate + interest-free days), utilisation, fee-waiver tracking, best purchase day per card, due-date reminders. |
 | **Trading** | Trade journal with P&L and R-multiples, win rate, expectancy, profit factor, losing streaks, a 1%-risk position-size calculator and your pre-trade checklist. |
 | **Learn daily** | 31 short lessons (foundations, mutual funds, strategy, tax, products, credit cards, trading, behaviour, retirement), each with an action and a quiz; tracks a streak. |
 | **Thoughts** | Investment theses, monthly reviews, ideas and mistakes, with tags and filters. |
-| **Import data** | Reads your real statements in the browser, phone included: the **CAMS+KFintech CAS PDF** itself (password-protected; decrypted on the device), or casparser JSON of it (every mutual-fund folio with full transactions and exact cost) and of the NSDL/CDSL depository CAS (demat stocks, ETFs, demat MFs, bonds and NPS); **broker holdings reports** (CSV or .xlsx, e.g. Groww, Zerodha Console) with auto-detected columns; **tradebooks / order history** paired into round-trip trades. Preview before saving; re-imports update in place; the same shares from two sources are merged. Quick-add forms for EPF, NPS, FD, RD (with instalment reminder), savings, insurance policies (premium and maturity reminders) and credit cards. |
+| **Import files** | Reads your real statements in the browser, phone included: the **CAMS+KFintech CAS PDF** itself (password-protected; decrypted on the device), or casparser JSON of it (every mutual-fund folio with full transactions and exact cost) and of the NSDL/CDSL depository CAS (demat stocks, ETFs, demat MFs, bonds and NPS); **broker holdings reports** (CSV or .xlsx, e.g. Groww, Zerodha Console) with auto-detected columns; **tradebooks / order history** paired into round-trip trades. Preview before saving; re-imports update in place; the same shares from two sources are merged. |
 | **Settings** | Profile (income, expenses, insurance), target allocation with presets, trading rules, reminders, JSON backup/restore, demo data. |
 
 The suggestions engine checks: high-interest debt, emergency fund, savings rate, term/health cover, allocation drift (≥5 pts), concentration, Regular-plan funds, card utilisation and fee waivers, under-funded goals, goals too close to be in equity, losing streaks and negative trading expectancy, trading capital vs net worth, and your learning streak.
@@ -33,12 +35,12 @@ Click **load demo data** on the dashboard to explore, then **Settings → Erase 
 
 ## Getting your real data in
 
-Everything works from a phone browser; no computer is needed.
+Everything works from a phone browser; no computer is needed. The quickest way is *Guided setup* (Home → Set up my accounts), which walks through each of these.
 
-1. **Mutual funds:** request a *Detailed* CAS from camsonline.com (CAMS+KFintech), download the PDF from the email, and pick it on *Import data*. Type the statement password; the PDF is decrypted and read on the device (PDF.js plus `js/caspdf.js`, a port of casparser's parser). Fund codes for live NAVs are looked up on mfapi.in by ISIN.
+1. **Mutual funds:** request a *Detailed* CAS from camsonline.com (CAMS+KFintech), download the PDF from the email, and pick it in *Guided setup* or *Import files*. Type the statement password; the PDF is decrypted and read on the device (PDF.js plus `js/caspdf.js`, a port of casparser's parser). Fund codes for live NAVs are looked up on mfapi.in by ISIN.
 2. **Demat stocks:** your broker's holdings report (.xlsx/.csv, e.g. Groww), which also has average buy prices. (A casparser JSON of the CDSL/NSDL statement also works, if you have one; the depository PDF itself isn't read on the device yet.)
 3. **Trades:** your broker's order history / tradebook export.
-4. **Everything else** (EPF, FD, RD, savings, insurance policies, credit cards): the quick-add buttons on *Import data*.
+4. **Everything else** (EPF, NPS, PPF, FD, RD, savings, insurance policies, credit cards, loans): a short form each in *Guided setup*, then the *Monthly update* keeps them current.
 
 Statements never leave your browser. Personal fields in them (PAN, email, address, phone) are not stored.
 
@@ -60,6 +62,7 @@ js/store.js           state, localStorage, backup, .ics calendar export, demo da
 js/insights.js        portfolio summary, goal status, reminders, suggestions
 js/lessons.js         daily lessons + quizzes
 js/caspdf.js          CAMS/KFintech CAS PDF reader (port of casparser's parser, on PDF.js)
+js/tasks.js           to-do list, guided-setup catalogue, monthly-update list (tested)
 js/importers.js       casparser JSON, CSV/XLSX readers, column detection, tradebook pairing, merge logic (tested)
 sw.js, manifest.webmanifest, icons/   installable phone app, works offline
 .github/workflows/pages.yml           tests + GitHub Pages deploy

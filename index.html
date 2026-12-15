@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Wealth OS — personal wealth dashboard</title>
   <meta name="description" content="Local-first wealth dashboard: portfolio tracker, SIP reminders, goal planner, credit card optimiser, trading journal and daily finance lessons.">
   <link rel="stylesheet" href="css/styles.css">
@@ -17,23 +17,31 @@
   <div class="app">
     <nav class="sidebar" aria-label="Sections">
       <div class="brand">Wealth<span>OS</span></div>
-      <button class="nav-toggle" data-action="toggle-nav" aria-label="Menu">☰</button>
       <ul id="nav">
-        <li><a href="#dashboard" data-tab="dashboard">Dashboard</a></li>
-        <li><a href="#holdings" data-tab="holdings">Holdings</a></li>
-        <li><a href="#sips" data-tab="sips">SIPs &amp; reminders</a></li>
-        <li><a href="#planner" data-tab="planner">Planner</a></li>
+        <li><a href="#dashboard" data-tab="dashboard">Home</a></li>
+        <li><a href="#holdings" data-tab="holdings">Investments</a></li>
+        <li><a href="#sips" data-tab="sips">Reminders</a></li>
+        <li><a href="#update" data-tab="update">Monthly update</a></li>
+        <li><a href="#planner" data-tab="planner">Goals &amp; planner</a></li>
         <li><a href="#cards" data-tab="cards">Credit cards</a></li>
-        <li><a href="#trading" data-tab="trading">Trading</a></li>
         <li><a href="#learn" data-tab="learn">Learn daily</a></li>
         <li><a href="#journal" data-tab="journal">Thoughts</a></li>
-        <li><a href="#import" data-tab="import">Import data</a></li>
-        <li><a href="#settings" data-tab="settings">Settings</a></li>
+        <li><a href="#trading" data-tab="trading">Trading journal</a></li>
+        <li><a href="#import" data-tab="import">Import files</a></li>
+        <li><a href="#setup" data-tab="setup">Guided setup</a></li>
+        <li><a href="#settings" data-tab="settings">Settings &amp; backup</a></li>
       </ul>
       <p class="privacy">Your data stays in this browser. Nothing is uploaded.</p>
     </nav>
     <main id="main" tabindex="-1"></main>
   </div>
+  <nav class="tabbar" aria-label="Main">
+    <a href="#dashboard" data-tab="dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span></a>
+    <a href="#holdings" data-tab="holdings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9m6 10V5m6 14v-7m4 7H2"/></svg><span>Investments</span></a>
+    <a href="#sips" data-tab="sips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zm4 4h4"/></svg><span>Reminders</span></a>
+    <a href="#update" data-tab="update"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span>Update</span></a>
+    <a href="#more" data-tab="more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z"/></svg><span>More</span></a>
+  </nav>
 
   <dialog id="modal">
     <form method="dialog" id="modal-form">
