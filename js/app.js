@@ -748,3 +748,4 @@ addEventListener('hashchange', () => { hideTip(); $('#nav').classList.remove('op
 
 render();
 notifyIfDue();
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Offline mode unavailable', e));
