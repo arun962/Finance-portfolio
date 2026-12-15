@@ -657,9 +657,7 @@ function recomputePending() {
 async function handleImportFile(file) {
   const name = file.name.toLowerCase();
   try {
-    if (name.endsWith('.pdf')) {
-      return alert('PDF statements are password-protected and need casparser to read them. Run:\n\ncasparser your-cas.pdf -p PASSWORD -o cas.json\n\nthen import cas.json here. See the steps on this page.');
-    }
+    if (name.endsWith('.pdf') || file.type === 'application/pdf') return handleCasPdf(file);
     if (name.endsWith('.xls')) return alert('Old .xls format: open it and "Save as" .xlsx or CSV, then import that.');
     if (name.endsWith('.json')) {
       const json = JSON.parse(await file.text());
@@ -684,6 +682,68 @@ async function handleImportFile(file) {
   }
 }
 
+// ---------- CAS PDF, read on the device (no laptop, no upload) ----------
+let pdfjsLib = null;
+async function loadPdfJs() {
+  if (!pdfjsLib) {
+    pdfjsLib = await import('../vendor/pdfjs/pdf.min.mjs');
+    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+  }
+  return pdfjsLib;
+}
+
+async function askPassword(fileName, wrong) {
+  const v = await openForm(wrong ? 'Wrong password, try again' : 'Statement password', [
+    { key: 'pw', label: `Password for ${fileName}`, type: 'password', required: true,
+      hint: 'CAMS/KFintech CAS: the password you set when requesting it. CDSL/NSDL: usually your PAN in capitals. It is used once to open the file and is not saved.' }],
+  {}, { okLabel: 'Open' });
+  return v ? v.pw : null;
+}
+
+async function handleCasPdf(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const [pdfjs, { readCasPdf }] = await Promise.all([loadPdfJs(), import('./caspdf.js')]);
+  let password, wrong = false;
+  for (;;) {
+    try {
+      toast('Reading statement…');
+      const json = await readCasPdf(pdfjs, bytes.slice(), password); // PDF.js takes ownership of the buffer it gets
+      pending = { fileName: file.name, kind: 'holdings', parsed: I.parseCasparser(json) };
+      pending.source = pending.parsed.source;
+      recomputePending();
+      render();
+      $('#import-preview')?.scrollIntoView({ behavior: 'smooth' });
+      lookUpSchemeCodes(pending);
+      return;
+    } catch (e) {
+      if (e.code === 'PASSWORD_NEEDED' || e.code === 'PASSWORD_WRONG') {
+        password = await askPassword(file.name, wrong || e.code === 'PASSWORD_WRONG');
+        wrong = true;
+        if (password == null) return;
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
+/** AMFI codes turn on live NAV refresh. The statement has ISINs; mfapi.in maps them (best effort, needs internet). */
+async function lookUpSchemeCodes(p) {
+  const todo = p.parsed.items.filter((it) => it.isin && !it.schemeCode);
+  let found = 0;
+  for (const it of todo) {
+    try {
+      const q = it.name.replace(/\b(direct|regular|plan|growth|option|idcw|fund)\b/gi, ' ').replace(/[^a-z0-9 ]/gi, ' ').replace(/\s+/g, ' ').trim();
+      const list = await (await fetch(`https://api.mfapi.in/mf/search?q=${encodeURIComponent(q)}`)).json();
+      for (const m of list.slice(0, 8)) {
+        const meta = (await (await fetch(`https://api.mfapi.in/mf/${m.schemeCode}/latest`)).json()).meta || {};
+        if ([meta.isin_growth, meta.isin_div_reinvestment].includes(it.isin)) { it.schemeCode = String(m.schemeCode); found++; break; }
+      }
+    } catch { return; } // offline: the user can add codes later from the holding's edit form
+  }
+  if (found && pending === p) { recomputePending(); render(); toast(`Linked ${found} fund${found > 1 ? 's' : ''} to live NAVs.`); }
+}
+
 function previewHtml() {
   if (!pending) return '';
   const p = pending;
@@ -703,10 +763,12 @@ function previewHtml() {
     if (p.kind === 'trades') {
       return `<tr><td><input type="checkbox" data-pick="${i}" ${r.selected ? 'checked' : ''} ${r.action === 'skip' ? 'disabled' : ''}></td><td>${badge}</td><td><b>${esc(it.symbol)}</b> <span class="muted small">${esc(it.side)}</span></td><td>${fmtDate(it.date)}</td><td class="r">${esc(it.qty)}</td><td class="r">${money(it.entry, 2)}</td><td class="r">${it.exit === '' ? '<span class="badge">Open</span>' : money(it.exit, 2)}</td><td class="r ${signCls(F.tradePnl(it))}">${F.tradePnl(it) === null ? '—' : money(F.tradePnl(it))}</td></tr>`;
     }
-    return `<tr><td><input type="checkbox" data-pick="${i}" ${r.selected ? 'checked' : ''}></td><td>${badge}</td>
-      <td><b>${esc(it.name)}</b><div class="muted small">${esc(HOLDING_TYPES[it.type]?.label || it.type)}${it.account ? ` · ${esc(it.account)}` : ''}${it.folio ? ` · folio ${esc(it.folio)}` : ''}${it.txns?.length ? ` · ${it.txns.length} transactions` : ''}${it.note ? ` · ${esc(it.note)}` : ''}</div></td>
-      <td><select data-pickcls="${i}" style="width:auto">${Object.entries(ASSET_CLASSES).map(([k, l]) => `<option value="${k}" ${k === it.assetClass ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></td>
-      <td class="r">${(+it.units || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })}</td><td class="r">${+it.price ? money(it.price, 2) : '—'}</td><td class="r">${money(it.value || it.units * it.price)}</td><td class="r">${it.invested == null ? '<span class="muted small">unknown</span>' : money(it.invested)}</td></tr>`;
+    const val = it.value || it.units * it.price;
+    return `<li class="pick-row"><label class="pick-check"><input type="checkbox" data-pick="${i}" ${r.selected ? 'checked' : ''}></label>
+      <div class="grow" style="min-width:0"><div>${badge} <b>${esc(it.name)}</b></div>
+        <div class="muted small">${esc(HOLDING_TYPES[it.type]?.label || it.type)}${it.account ? ` · ${esc(it.account)}` : ''}${it.folio ? ` · folio ${esc(it.folio)}` : ''}${it.txns?.length ? ` · ${it.txns.length} transactions` : ''}${it.note ? ` · ${esc(it.note)}` : ''}</div>
+        <div class="small" style="margin-top:4px">${(+it.units || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })} units${+it.price ? ` × ${money(it.price, 2)}` : ''} = <b>${money(val)}</b> · invested ${it.invested == null ? '<span class="muted">unknown</span>' : money(it.invested)}</div>
+        <select data-pickcls="${i}" aria-label="Asset class" style="width:auto;margin-top:6px">${Object.entries(ASSET_CLASSES).map(([k, l]) => `<option value="${k}" ${k === it.assetClass ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div></li>`;
   }).join('');
   const sel = p.plan.filter((r) => r.selected && r.action !== 'skip').length;
   return `<div class="card" id="import-preview"><div class="page-head" style="margin:0 0 8px"><div><h2 style="margin:0">Preview: ${esc(p.fileName)}</h2><div class="muted small">${esc(p.source)}${p.parsed.period ? ` · ${esc(p.parsed.period)}` : ''} · ${p.parsed.items.length} ${p.kind === 'trades' ? 'trades' : 'holdings'} found</div></div>
@@ -716,7 +778,7 @@ function previewHtml() {
     ${mapping}
     <div class="table-wrap" style="margin-top:10px">${p.plan.length ? (p.kind === 'trades'
       ? `<table><thead><tr><th></th><th></th><th>Symbol</th><th>Entry date</th><th class="r">Qty</th><th class="r">Entry</th><th class="r">Exit</th><th class="r">P&amp;L</th></tr></thead><tbody>${rows}</tbody></table>`
-      : `<table><thead><tr><th></th><th></th><th>Holding</th><th>Class</th><th class="r">Units</th><th class="r">Price</th><th class="r">Value</th><th class="r">Invested</th></tr></thead><tbody>${rows}</tbody></table>`)
+      : `<ul class="list">${rows}</ul>`)
       : '<div class="empty">Nothing recognised yet. Check the header row and column choices above.</div>'}</div>
     <p class="small muted">"Update" replaces units, price and (if known) cost on the matching holding, so importing a newer statement later refreshes it instead of duplicating. Nothing is saved until you press Import.</p></div>`;
 }
@@ -730,16 +792,16 @@ pages.import = () => {
   const step = (title, status, body, actions = '') => `<li><div style="width:92px;flex:none">${status}</div><div class="grow"><b>${title}</b><div class="small muted">${body}</div></div><div class="toolbar">${actions}</div></li>`;
   return `
   <div class="page-head"><div><h1>Import your real data</h1><div class="muted">Statements and reports are read here, in your browser. Nothing is uploaded anywhere.</div></div>
-    <label class="btn primary">Choose file (.json, .csv, .xlsx)<input type="file" accept=".json,.csv,.xlsx,.xls,.pdf,application/json,text/csv" data-importfile hidden></label></div>
-  <div class="card" data-dropzone style="border-style:dashed;text-align:center"><b>Drop a file here</b><div class="small muted">casparser JSON (CAMS/KFintech or NSDL/CDSL statement) · broker holdings report · tradebook / order history · Wealth OS backup</div></div>
+    <label class="btn primary">Choose file (PDF, Excel, CSV)<input type="file" accept=".pdf,.json,.csv,.xlsx,.xls,application/pdf,application/json,text/csv" data-importfile hidden></label></div>
+  <div class="card" data-dropzone style="border-style:dashed;text-align:center"><b>Pick or drop a file</b><div class="small muted">CAMS/KFintech statement PDF · Groww holdings report (.xlsx) · order history · Wealth OS backup · casparser JSON</div></div>
   ${previewHtml()}
   <div class="card"><h2>Your accounts</h2><ul class="list">
     ${step('Mutual funds (SBI MF and funds bought on Groww)', tick(casCount, `${casCount} funds`),
       'Best source: the CAMS + KFintech consolidated statement (CAS). It has every folio, every SIP instalment and the exact cost. Steps below.')}
     ${step('Groww stocks and ETFs', tick(dematCount || has((h) => /groww/i.test(h.account || '')), dematCount ? `${dematCount} items` : 'Added'),
-      'Either the CDSL depository statement through casparser (exact units, no buy price), or Groww\'s stock holdings report (.xlsx, includes your average buy price). Importing both is fine: the second updates the first.')}
+      'Groww\'s stock holdings report (.xlsx): units and your average buy price. Download it in the Groww app and pick it here.')}
     ${step('Groww trades', tick(state.trades.some((t) => t.importKey)), 'Export the order history / tradebook from Groww reports and drop it here. Buys and sells are paired into trades for the Trading journal.')}
-    ${step('NPS', tick(has((h) => h.type === 'nps')), 'Included in the NSDL/CDSL statement when your PRAN is linked to your PAN; otherwise add it by hand from the CRA app (Protean / KFintech / CAMS).', '<button class="btn small" data-action="quick" data-kind="nps">Add by hand</button>')}
+    ${step('NPS', tick(has((h) => h.type === 'nps')), 'Add it by hand from the NPS app (Protean / KFintech / CAMS CRA): the Tier I value, your contributions so far, and the equity share.', '<button class="btn small" data-action="quick" data-kind="nps">Add by hand</button>')}
     ${step('EPF', tick(has((h) => h.type === 'epf')), 'No statement API. Take the total balance from the EPFO passbook (passbook.epfindia.gov.in or the UMANG app) and update it a few times a year.', '<button class="btn small" data-action="quick" data-kind="epf">Add</button>')}
     ${step('Fixed deposits', tick(has((h) => h.type === 'fd')), 'From YONO / net banking: principal, rate, maturity date. You get a reminder before it matures.', '<button class="btn small" data-action="quick" data-kind="fd">Add FD</button>')}
     ${step('Recurring deposit', tick(has((h) => h.type === 'rd')), 'Balance, monthly instalment and debit day. The instalment joins your monthly reminders.', '<button class="btn small" data-action="quick" data-kind="rd">Add RD</button>')}
@@ -748,18 +810,17 @@ pages.import = () => {
     ${step('SBI credit cards (2)', tick(state.cards.length >= 2, `${state.cards.length} cards`), 'Limit, statement day and due date are on the monthly statement; add your reward rates by category.', '<button class="btn small" data-action="quick" data-kind="card">Add card</button>')}
   </ul></div>
   <div class="grid two">
-    <div class="card"><h2>Mutual funds: the CAS route (about 10 minutes)</h2><ol class="small">
-      <li>Go to <b>camsonline.com</b> → Investors → Statements → <b>CAS – CAMS+KFintech</b>. Choose <b>Detailed</b>, period <b>Specific period</b> from your first investment until today, with zero-balance folios. Set a PDF password. It arrives by email in a few minutes.</li>
-      <li>On a laptop, install casparser once: <code>pip install casparser</code></li>
-      <li>Run: <code>casparser cas.pdf -p YOUR_PASSWORD -o cas.json</code></li>
-      <li>Drop <b>cas.json</b> on this page, check the preview, press Import.</li>
-      <li>Repeat monthly or quarterly; holdings update in place.</li></ol>
-      <p class="small muted">Your phone can't run casparser. Do this step on a laptop, then move the data across with a Wealth OS backup (Settings → Export, then Import on the phone).</p></div>
-    <div class="card"><h2>Stocks and NPS: the depository statement</h2><ol class="small">
-      <li>CDSL sends a monthly consolidated statement (CAS) by email to the address on your demat account; you can also request it on <b>cdslindia.com</b> (or <b>nsdl.co.in</b>). Groww demat accounts are with CDSL.</li>
-      <li>Run the same command: <code>casparser cdsl-cas.pdf -p PASSWORD -o demat.json</code> (the password is usually your PAN).</li>
-      <li>Import <b>demat.json</b>: stocks, ETFs, demat mutual funds and NPS (when present) come in.</li>
-      <li>For your <b>buy prices</b>, also import Groww's stock holdings report (.xlsx). Groww's menus change; look for the reports section of your profile and pick the holdings statement and the order history.</li></ol></div>
+    <div class="card"><h2>Mutual funds: on your phone, about 10 minutes</h2><ol class="small">
+      <li>Open <b>camsonline.com</b> in your phone's browser → Investors → Statements → <b>CAS – CAMS+KFintech</b>. Choose <b>Detailed</b>, period <b>Specific period</b> from your first investment until today, with zero-balance folios. Set a PDF password you'll remember.</li>
+      <li>The statement arrives by email in a few minutes. Open the email and <b>download the PDF</b> attachment (it goes to Files / Downloads).</li>
+      <li>Here, tap <b>Choose file</b>, pick the PDF and type the password. The file is read on your phone; nothing is uploaded and the password isn't stored.</li>
+      <li>Check the preview and tap <b>Import</b>. Repeat monthly or quarterly; holdings update in place.</li></ol>
+      <p class="small muted">Covers every fund held through CAMS or KFintech, including funds bought on Groww and SBI MF. Already use casparser on a computer? Its JSON file still works here.</p></div>
+    <div class="card"><h2>Groww stocks and trades</h2><ol class="small">
+      <li>In the Groww app, open your profile → <b>Reports</b> (the menu names change now and then).</li>
+      <li>Download the <b>stocks holdings statement</b> (.xlsx) and, for the Trading journal, the <b>order history</b>.</li>
+      <li>Pick each file here. Columns are detected automatically; if one looks wrong, fix it in the preview's <b>Columns</b> panel.</li></ol>
+      <p class="small muted">CDSL/NSDL depository statement PDFs can't be read on the phone yet; the Groww report gives the same holdings plus your buy prices.</p></div>
   </div>`;
 };
 

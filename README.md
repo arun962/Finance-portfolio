@@ -14,7 +14,7 @@ A private, local-first wealth dashboard for an Indian investor: portfolio tracke
 | **Trading** | Trade journal with P&L and R-multiples, win rate, expectancy, profit factor, losing streaks, a 1%-risk position-size calculator and your pre-trade checklist. |
 | **Learn daily** | 31 short lessons (foundations, mutual funds, strategy, tax, products, credit cards, trading, behaviour, retirement), each with an action and a quiz; tracks a streak. |
 | **Thoughts** | Investment theses, monthly reviews, ideas and mistakes, with tags and filters. |
-| **Import data** | Reads your real statements in the browser: **casparser JSON** of the CAMS+KFintech CAS (every mutual-fund folio with full transactions and exact cost) and of the NSDL/CDSL depository CAS (demat stocks, ETFs, demat MFs, bonds and NPS); **broker holdings reports** (CSV or .xlsx, e.g. Groww, Zerodha Console) with auto-detected columns; **tradebooks / order history** paired into round-trip trades. Preview before saving; re-imports update in place; the same shares from two sources are merged. Quick-add forms for EPF, NPS, FD, RD (with instalment reminder), savings, insurance policies (premium and maturity reminders) and credit cards. |
+| **Import data** | Reads your real statements in the browser, phone included: the **CAMS+KFintech CAS PDF** itself (password-protected; decrypted on the device), or casparser JSON of it (every mutual-fund folio with full transactions and exact cost) and of the NSDL/CDSL depository CAS (demat stocks, ETFs, demat MFs, bonds and NPS); **broker holdings reports** (CSV or .xlsx, e.g. Groww, Zerodha Console) with auto-detected columns; **tradebooks / order history** paired into round-trip trades. Preview before saving; re-imports update in place; the same shares from two sources are merged. Quick-add forms for EPF, NPS, FD, RD (with instalment reminder), savings, insurance policies (premium and maturity reminders) and credit cards. |
 | **Settings** | Profile (income, expenses, insurance), target allocation with presets, trading rules, reminders, JSON backup/restore, demo data. |
 
 The suggestions engine checks: high-interest debt, emergency fund, savings rate, term/health cover, allocation drift (≥5 pts), concentration, Regular-plan funds, card utilisation and fee waivers, under-funded goals, goals too close to be in equity, losing streaks and negative trading expectancy, trading capital vs net worth, and your learning streak.
@@ -33,8 +33,10 @@ Click **load demo data** on the dashboard to explore, then **Settings → Erase 
 
 ## Getting your real data in
 
-1. **Mutual funds:** request a *Detailed* CAS from camsonline.com (CAMS+KFintech), then on a laptop: `pip install casparser` and `casparser cas.pdf -p PASSWORD -o cas.json`. Drop `cas.json` on *Import data*.
-2. **Demat stocks and NPS:** the monthly CDSL/NSDL CAS, same command, import the JSON. Add your broker's holdings report (.xlsx/.csv) for average buy prices.
+Everything works from a phone browser; no computer is needed.
+
+1. **Mutual funds:** request a *Detailed* CAS from camsonline.com (CAMS+KFintech), download the PDF from the email, and pick it on *Import data*. Type the statement password; the PDF is decrypted and read on the device (PDF.js plus `js/caspdf.js`, a port of casparser's parser). Fund codes for live NAVs are looked up on mfapi.in by ISIN.
+2. **Demat stocks:** your broker's holdings report (.xlsx/.csv, e.g. Groww), which also has average buy prices. (A casparser JSON of the CDSL/NSDL statement also works, if you have one; the depository PDF itself isn't read on the device yet.)
 3. **Trades:** your broker's order history / tradebook export.
 4. **Everything else** (EPF, FD, RD, savings, insurance policies, credit cards): the quick-add buttons on *Import data*.
 
@@ -46,7 +48,7 @@ Statements never leave your browser. Personal fields in them (PAN, email, addres
 npm test
 ```
 
-Covers the importers (casparser CAMS and CDSL JSON generated from casparser 1.5's own models, an .xlsx holdings report, Groww/Zerodha-style CSVs, FIFO cost, de-duplication) and the finance maths in `js/finance.js`: SIP future value (matches the usual Indian SIP calculators), step-up SIPs, required SIP, XIRR, month-end date clamping, credit-card interest-free periods, position sizing, trade stats, rebalancing and EMI.
+Covers the on-device CAS PDF reader (synthetic encrypted CAMS and KFintech statements, checked field by field against casparser 1.5's output for the same files), the importers (casparser CAMS and CDSL JSON generated from casparser 1.5's own models, an .xlsx holdings report, Groww/Zerodha-style CSVs, FIFO cost, de-duplication) and the finance maths in `js/finance.js`: SIP future value (matches the usual Indian SIP calculators), step-up SIPs, required SIP, XIRR, month-end date clamping, credit-card interest-free periods, position sizing, trade stats, rebalancing and EMI.
 
 ## Layout
 
@@ -57,13 +59,16 @@ js/finance.js         pure finance maths (tested)
 js/store.js           state, localStorage, backup, .ics calendar export, demo data
 js/insights.js        portfolio summary, goal status, reminders, suggestions
 js/lessons.js         daily lessons + quizzes
+js/caspdf.js          CAMS/KFintech CAS PDF reader (port of casparser's parser, on PDF.js)
 js/importers.js       casparser JSON, CSV/XLSX readers, column detection, tradebook pairing, merge logic (tested)
 sw.js, manifest.webmanifest, icons/   installable phone app, works offline
 .github/workflows/pages.yml           tests + GitHub Pages deploy
 js/app.js             UI and routing
 docs/wealth-playbook.md       the strategy and routines behind the app
 docs/open-source-landscape.md Ghostfolio, Wealthfolio, Paisa, casparser, Firefly III… and how they fit
-tests/                finance and importer tests, with casparser/Groww/Zerodha-style fixtures
+tests/                finance, importer and PDF tests, with casparser/Groww/Zerodha-style fixtures
+tools/                generator for the synthetic encrypted CAS PDF fixtures
+vendor/pdfjs/         PDF.js 6.5 (Mozilla, Apache-2.0), loaded only when you pick a PDF
 ```
 
 ## Privacy

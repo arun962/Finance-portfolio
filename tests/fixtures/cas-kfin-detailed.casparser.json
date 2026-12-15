@@ -1,0 +1,198 @@
+{
+ "statement_period": {
+  "from": "01-Jan-2024",
+  "to": "30-Nov-2026"
+ },
+ "folios": [
+  {
+   "folio": "12345678 / 0",
+   "amc": "SBI Mutual Fund",
+   "name": "Test Investor",
+   "PAN": "ABCDE1234F",
+   "KYC": "OK",
+   "PANKYC": "OK",
+   "schemes": [
+    {
+     "scheme": "SBI Nifty Index Fund - Direct Plan - Growth",
+     "advisor": "DIRECT",
+     "rta_code": "L1DG",
+     "rta": "KFINTECH",
+     "type": "DEBT",
+     "isin": "INF200K01VK1",
+     "amfi": "119811",
+     "nominees": [
+      "Someone Else"
+     ],
+     "open": "0",
+     "close": "300.000",
+     "close_calculated": "300.000",
+     "valuation": {
+      "date": "2026-11-30",
+      "nav": "230.5000",
+      "cost": "60000.00",
+      "value": "69150.00"
+     },
+     "transactions": [
+      {
+       "date": "2024-01-05",
+       "description": "SIP Purchase - Instalment 1/120",
+       "amount": "20000.00",
+       "units": "100.000",
+       "nav": "200.0000",
+       "nav_derived": false,
+       "balance": "100.000",
+       "type": "PURCHASE_SIP",
+       "dividend_rate": null,
+       "gift_folio": null
+      },
+      {
+       "date": "2024-01-05",
+       "description": "*** Stamp Duty ***",
+       "amount": "1.00",
+       "units": null,
+       "nav": null,
+       "nav_derived": false,
+       "balance": null,
+       "type": "STAMP_DUTY_TAX",
+       "dividend_rate": null,
+       "gift_folio": null
+      },
+      {
+       "date": "2025-01-06",
+       "description": "Systematic Investment Purchase - via Internet - Instalment 13/120",
+       "amount": "20000.00",
+       "units": "95.000",
+       "nav": "210.5263",
+       "nav_derived": false,
+       "balance": "195.000",
+       "type": "PURCHASE_SIP",
+       "dividend_rate": null,
+       "gift_folio": null
+      },
+      {
+       "date": "2026-01-05",
+       "description": "SIP Purchase - Instalment 25/120",
+       "amount": "20000.00",
+       "units": "105.000",
+       "nav": "190.4762",
+       "nav_derived": false,
+       "balance": "300.000",
+       "type": "PURCHASE_SIP",
+       "dividend_rate": null,
+       "gift_folio": null
+      }
+     ]
+    },
+    {
+     "scheme": "SBI Magnum Gilt Fund - Direct Plan - Growth",
+     "advisor": "DIRECT",
+     "rta_code": "MGDG",
+     "rta": "KFINTECH",
+     "type": "EQUITY",
+     "isin": "INF200K01T28",
+     "amfi": "125494",
+     "nominees": [],
+     "open": "0",
+     "close": "0",
+     "close_calculated": "0.000",
+     "valuation": {
+      "date": "2026-11-30",
+      "nav": "65.0000",
+      "cost": "0.00",
+      "value": "0"
+     },
+     "transactions": [
+      {
+       "date": "2024-02-01",
+       "description": "Purchase",
+       "amount": "10000.00",
+       "units": "200.000",
+       "nav": "50.0000",
+       "nav_derived": false,
+       "balance": "200.000",
+       "type": "PURCHASE",
+       "dividend_rate": null,
+       "gift_folio": null
+      },
+      {
+       "date": "2025-02-01",
+       "description": "Redemption",
+       "amount": "-11000.00",
+       "units": "-200.000",
+       "nav": "55.0000",
+       "nav_derived": false,
+       "balance": "0.000",
+       "type": "REDEMPTION",
+       "dividend_rate": null,
+       "gift_folio": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "folio": "99887766",
+   "amc": "Parag Parikh Mutual Fund",
+   "name": null,
+   "PAN": "ABCDE1234F",
+   "KYC": "OK",
+   "PANKYC": "OK",
+   "schemes": [
+    {
+     "scheme": "Parag Parikh Flexi Cap Fund - Direct Plan Growth",
+     "advisor": "DIRECT",
+     "rta_code": "PP001ZG",
+     "rta": "KFINTECH",
+     "type": "EQUITY",
+     "isin": "INF879O01027",
+     "amfi": "122639",
+     "nominees": [],
+     "open": "0",
+     "close": "151.400",
+     "close_calculated": "151.400",
+     "valuation": {
+      "date": "2026-11-30",
+      "nav": "90.0000",
+      "cost": "12075.25",
+      "value": "13626.00"
+     },
+     "transactions": [
+      {
+       "date": "2025-03-10",
+       "description": "Purchase",
+       "amount": "12000.00",
+       "units": "150.500",
+       "nav": "79.7342",
+       "nav_derived": false,
+       "balance": "150.500",
+       "type": "PURCHASE",
+       "dividend_rate": null,
+       "gift_folio": null
+      },
+      {
+       "date": "2025-06-15",
+       "description": "IDCW Reinvestment @ Rs.0.50 per unit",
+       "amount": "75.25",
+       "units": "0.900",
+       "nav": "83.6111",
+       "nav_derived": false,
+       "balance": "151.400",
+       "type": "DIVIDEND_REINVEST",
+       "dividend_rate": "0.50",
+       "gift_folio": null
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "investor_info": {
+  "name": "TEST INVESTOR",
+  "email": "test@example.com",
+  "address": "Transaction\nDate\nSBI Mutual Fund\nFolio No: 12345678 / 0 PAN: ABCDE1234F KYC: OK PAN: OK\nTest Investor\nL1DG-SBI Nifty Index Fund - Direct Plan - Growth - ISIN: INF200K01VK1(Advisor: DIRECT) Registrar : KFINTECH\nNominee 1: Someone Else\nOpening Unit Balance: 0.000\nSIP Purchase - Instalment 1/120\n05-Jan-2024\n*** Stamp Duty ***\n05-Jan-2024\nSystematic Investment Purchase - via\n06-Jan-2025\nInternet - Instalment 13/120\nSIP Purchase - Instalment 25/120\n05-Jan-2026\nClosing Unit Balance: 300.000 NAV on 30-Nov-2026: INR 230.5000 Total Cost Value: 60,000.00 Market Value on 30-Nov-2026: INR 69,150.00\nMGDG-SBI Magnum Gilt Fund - Direct Plan - Growth - ISIN: INF200K01T28(Advisor: DIRECT) Registrar : KFINTECH\nOpening Unit Balance: 0.000\n01-Feb-2024\nPurchase\n01-Feb-2025\nRedemption\nClosing Unit Balance: 0.000 NAV on 30-Nov-2026: INR 65.0000 Total Cost Value: 0.00 Market Value on 30-Nov-2026: INR 0.00",
+  "mobile": ""
+ },
+ "cas_type": "DETAILED",
+ "file_type": "KFINTECH",
+ "parse_warnings": []
+}
