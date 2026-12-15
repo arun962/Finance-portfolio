@@ -1,0 +1,66 @@
+# Wealth OS
+
+A private, local-first wealth dashboard for an Indian investor: portfolio tracker, SIP reminders, goal planner, credit-card optimiser, trading journal, daily finance lessons and an investment journal, in one static web page. No server, no account: your data stays in your browser.
+
+## What's inside
+
+| Section | What it does |
+|---|---|
+| **Dashboard** | Net worth, invested vs current, portfolio XIRR, monthly SIP total, upcoming SIP debits and card bills, ranked suggestions, allocation actual vs target, net-worth trend, goal progress. |
+| **Holdings** | Mutual funds, stocks, ETFs, EPF, PPF, NPS, FDs, gold, cash, real estate, crypto, loans. Per-holding XIRR from your purchases. **Live NAVs** and fund search through the free [mfapi.in](https://www.mfapi.in) API. |
+| **SIPs & reminders** | SIP list with next debit dates, "mark paid" (logs units into the linked holding), browser alerts, and a **calendar export (.ics)** with recurring events and alerts for every SIP and card due date: import it into Google Calendar to get phone reminders. |
+| **Planner** | Goals with inflation (SIP needed vs your SIP), step-up SIP calculator, rebalancing plan (with optional new money), financial-independence number, emergency-fund months. |
+| **Credit cards** | "Which card should I swipe?" by category and date (reward rate + interest-free days), utilisation, fee-waiver tracking, best purchase day per card, due-date reminders. |
+| **Trading** | Trade journal with P&L and R-multiples, win rate, expectancy, profit factor, losing streaks, a 1%-risk position-size calculator and your pre-trade checklist. |
+| **Learn daily** | 31 short lessons (foundations, mutual funds, strategy, tax, products, credit cards, trading, behaviour, retirement), each with an action and a quiz; tracks a streak. |
+| **Thoughts** | Investment theses, monthly reviews, ideas and mistakes, with tags and filters. |
+| **Settings** | Profile (income, expenses, insurance), target allocation with presets, trading rules, reminders, JSON backup/restore, demo data. |
+
+The suggestions engine checks: high-interest debt, emergency fund, savings rate, term/health cover, allocation drift (≥5 pts), concentration, Regular-plan funds, card utilisation and fee waivers, under-funded goals, goals too close to be in equity, losing streaks and negative trading expectancy, trading capital vs net worth, and your learning streak.
+
+## Run it
+
+Any static file server works (ES modules don't load from `file://`):
+
+```bash
+npm start            # http://localhost:8080  (uses npx http-server)
+# or
+python3 -m http.server 8080
+```
+
+Click **load demo data** on the dashboard to explore, then **Settings → Erase everything** and add your own. To use it on your phone, host the folder anywhere static (GitHub Pages, Netlify, Cloudflare Pages). Your data still never leaves the device.
+
+## Tests
+
+```bash
+npm test
+```
+
+Covers the finance maths in `js/finance.js`: SIP future value (matches the usual Indian SIP calculators), step-up SIPs, required SIP, XIRR, month-end date clamping, credit-card interest-free periods, position sizing, trade stats, rebalancing and EMI.
+
+## Layout
+
+```
+index.html            app shell
+css/styles.css        light/dark theme, colour-blind-safe chart palette
+js/finance.js         pure finance maths (tested)
+js/store.js           state, localStorage, backup, .ics calendar export, demo data
+js/insights.js        portfolio summary, goal status, reminders, suggestions
+js/lessons.js         daily lessons + quizzes
+js/app.js             UI and routing
+docs/wealth-playbook.md       the strategy and routines behind the app
+docs/open-source-landscape.md Ghostfolio, Wealthfolio, Paisa, casparser, Firefly III… and how they fit
+tests/finance.test.mjs
+```
+
+## Privacy
+
+Everything is stored in `localStorage` in your browser. The only network calls are to `api.mfapi.in` for NAVs and fund search, and they send only a scheme code or search text. Export backups regularly (Settings): clearing browser data deletes it.
+
+## Disclaimer
+
+Educational tool with rule-based suggestions, not investment, tax or legal advice. Tax rules quoted are for India as of FY 2025-26 and change with each Budget.
+
+## License
+
+MIT

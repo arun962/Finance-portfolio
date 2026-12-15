@@ -1,0 +1,12 @@
+{
+  "name": "wealth-os",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first personal wealth dashboard: portfolio, SIP reminders, goal planner, credit cards, trading journal, daily finance lessons.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "start": "npx --yes http-server -c-1 -p 8080 ."
+  },
+  "license": "MIT"
+}

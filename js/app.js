@@ -1,0 +1,750 @@
+import * as F from './finance.js';
+import * as Store from './store.js';
+import { ASSET_CLASSES, HOLDING_TYPES, uid } from './store.js';
+import { LESSONS, lessonForToday } from './lessons.js';
+import { summary, holdingValue, holdingXirr, goalStatus, upcoming, insights } from './insights.js';
+
+let state = Store.load();
+const $ = (sel, root = document) => root.querySelector(sel);
+const main = $('#main');
+
+// ---------- helpers ----------
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sym = () => (state.profile.currency === 'INR' ? '₹' : state.profile.currency + ' ');
+const money = (n, dp = 0) => (Number.isFinite(+n) ? `${+n < 0 ? '−' : ''}${sym()}${Math.abs(+n).toLocaleString('en-IN', { maximumFractionDigits: dp, minimumFractionDigits: dp })}` : '—');
+function short(n) {
+  if (!Number.isFinite(+n)) return '—';
+  const a = Math.abs(n), s = n < 0 ? '−' : '';
+  if (state.profile.currency === 'INR') {
+    if (a >= 1e7) return `${s}₹${(a / 1e7).toFixed(2)} Cr`;
+    if (a >= 1e5) return `${s}₹${(a / 1e5).toFixed(2)} L`;
+    return `${s}₹${Math.round(a).toLocaleString('en-IN')}`;
+  }
+  if (a >= 1e6) return `${s}${sym()}${(a / 1e6).toFixed(2)}M`;
+  if (a >= 1e3) return `${s}${sym()}${(a / 1e3).toFixed(1)}k`;
+  return `${s}${sym()}${Math.round(a)}`;
+}
+const pct = (n, dp = 1) => (Number.isFinite(n) ? `${n.toFixed(dp)}%` : '—');
+const signCls = (n) => (n > 0 ? 'pos' : n < 0 ? 'neg' : '');
+const today = () => new Date();
+const todayIso = () => F.isoDate(today());
+const fmtDate = (d) => (d ? F.parseDate(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+const SERIES = ['--series-1', '--series-2', '--series-3', '--series-4', '--series-5', '--series-6'];
+const classColor = (k) => `var(${SERIES[Object.keys(ASSET_CLASSES).indexOf(k)] || '--series-6'})`;
+const STATUS_LABEL = { critical: 'Act now', serious: 'Important', warning: 'Watch', info: 'Tip', good: 'On track' };
+
+// Keys starting with _ are transient UI state (calculator inputs, filters) and are never saved.
+function persist() {
+  snapshotHistory();
+  Store.save(Object.fromEntries(Object.entries(state).filter(([k]) => !k.startsWith('_'))));
+}
+function snapshotHistory() {
+  if (!state.holdings.length) return;
+  const s = summary(state);
+  const d = todayIso();
+  const last = state.history[state.history.length - 1];
+  if (last && last.date === d) { last.netWorth = Math.round(s.netWorth); last.invested = Math.round(s.invested); }
+  else state.history.push({ date: d, netWorth: Math.round(s.netWorth), invested: Math.round(s.invested) });
+  if (state.history.length > 1500) state.history = state.history.slice(-1500);
+}
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+// ---------- modal forms ----------
+function fieldHtml(f, value) {
+  const id = `f-${f.key}`;
+  const v = value ?? f.default ?? '';
+  let input;
+  if (f.type === 'select') {
+    input = `<select id="${id}" name="${f.key}">${Object.entries(f.options).map(([k, lab]) => `<option value="${esc(k)}" ${String(k) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
+  } else if (f.type === 'textarea') {
+    input = `<textarea id="${id}" name="${f.key}" placeholder="${esc(f.placeholder || '')}">${esc(v)}</textarea>`;
+  } else if (f.type === 'checkbox') {
+    return `<label class="field" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="${id}" name="${f.key}" ${v ? 'checked' : ''}> <span style="margin:0">${esc(f.label)}</span></label>`;
+  } else {
+    input = `<input id="${id}" name="${f.key}" type="${f.type || 'text'}" ${f.type === 'number' ? `step="${f.step || 'any'}"` : ''} ${f.required ? 'required' : ''} value="${esc(v)}" placeholder="${esc(f.placeholder || '')}">`;
+  }
+  return `<label class="field" ${f.wide ? 'style="grid-column:1/-1"' : ''}><span>${esc(f.label)}</span>${input}${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}</label>`;
+}
+
+function openForm(title, fields, values = {}, { okLabel = 'Save', extraHtml = '' } = {}) {
+  const dlg = $('#modal');
+  $('#modal-title').textContent = title;
+  $('#modal-ok').textContent = okLabel;
+  $('#modal-body').innerHTML = `<div class="form-grid">${fields.map((f) => fieldHtml(f, values[f.key])).join('')}</div>${extraHtml}`;
+  dlg.showModal();
+  return new Promise((resolve) => {
+    dlg.addEventListener('close', function onClose() {
+      dlg.removeEventListener('close', onClose);
+      if (dlg.returnValue !== 'ok') return resolve(null);
+      const out = {};
+      for (const f of fields) {
+        const el = $(`#f-${f.key}`, dlg);
+        if (f.type === 'checkbox') out[f.key] = el.checked;
+        else if (f.type === 'number') out[f.key] = el.value === '' ? '' : +el.value;
+        else out[f.key] = el.value.trim();
+      }
+      resolve(out);
+    });
+  });
+}
+
+// ---------- tooltip ----------
+const tip = $('#tooltip');
+function showTip(html, x, y) {
+  tip.innerHTML = html;
+  tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  tip.style.left = `${Math.min(x + 14, innerWidth - r.width - 8)}px`;
+  tip.style.top = `${Math.max(8, y - r.height - 10)}px`;
+}
+const hideTip = () => (tip.hidden = true);
+document.addEventListener('pointerover', (e) => {
+  const t = e.target.closest('[data-tip]');
+  if (t) showTip(t.dataset.tip, e.clientX, e.clientY);
+});
+document.addEventListener('pointermove', (e) => {
+  const t = e.target.closest('[data-tip]');
+  if (t) showTip(t.dataset.tip, e.clientX, e.clientY);
+});
+document.addEventListener('pointerout', (e) => { if (e.target.closest('[data-tip]')) hideTip(); });
+
+// ---------- charts ----------
+function stackBar(values, total) {
+  if (!total) return '<div class="stack"><div class="seg" style="flex:1;background:var(--surface-2)"></div></div>';
+  return `<div class="stack" role="img" aria-label="Allocation">${Object.entries(values)
+    .filter(([, v]) => v > 0)
+    .map(([k, v]) => `<div class="seg" style="flex:${v};background:${classColor(k)}" data-tip="<b>${esc(ASSET_CLASSES[k])}</b><br>${short(v)} · ${pct((v / total) * 100)}"></div>`)
+    .join('')}</div>`;
+}
+
+function lineChart(points, { height = 200 } = {}) {
+  if (points.length < 2) return '<div class="empty">The net-worth trend appears after a few days of use (one snapshot per day).</div>';
+  const W = 640, H = height, L = 64, R = 12, T = 10, B = 26;
+  const xs = points.map((p) => F.parseDate(p.date).getTime());
+  const ys = points.map((p) => p.netWorth);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs);
+  let y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const pad = (y1 - y0) * 0.1 || Math.abs(y1) * 0.1 || 1;
+  y0 -= pad; y1 += pad;
+  const sx = (x) => L + ((x - x0) / (x1 - x0 || 1)) * (W - L - R);
+  const sy = (y) => T + (1 - (y - y0) / (y1 - y0)) * (H - T - B);
+  const ticks = 4;
+  const grid = Array.from({ length: ticks + 1 }, (_, i) => y0 + ((y1 - y0) * i) / ticks)
+    .map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}"/><text x="${L - 8}" y="${sy(v) + 4}" text-anchor="end">${short(v)}</text>`).join('');
+  const path = points.map((p, i) => `${i ? 'L' : 'M'}${sx(xs[i]).toFixed(1)},${sy(ys[i]).toFixed(1)}`).join('');
+  const area = `${path}L${sx(xs[xs.length - 1])},${H - B}L${sx(xs[0])},${H - B}Z`;
+  const fmtX = (t) => new Date(t).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+  const xl = [0, Math.floor(points.length / 2), points.length - 1].map((i, k) => `<text x="${sx(xs[i])}" y="${H - 6}" text-anchor="${k === 0 ? 'start' : k === 2 ? 'end' : 'middle'}">${fmtX(xs[i])}</text>`).join('');
+  const data = esc(JSON.stringify(points.map((p, i) => [sx(xs[i]), sy(ys[i]), p.date, p.netWorth])));
+  return `<div class="chart" data-line="${data}" data-w="${W}" data-h="${H}" data-b="${B}" data-t="${T}">
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Net worth over time">
+      <g class="axis">${grid}${xl}</g>
+      <path class="area" d="${area}"/><path class="line" d="${path}"/>
+      <line class="crosshair" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/>
+      <circle class="dot" r="5" visibility="hidden"/>
+      <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" class="hit"/>
+    </svg></div>`;
+}
+document.addEventListener('pointermove', (e) => {
+  const hit = e.target.closest('.chart .hit');
+  if (!hit) return;
+  const wrap = hit.closest('.chart');
+  const svg = wrap.querySelector('svg');
+  const pts = JSON.parse(wrap.dataset.line);
+  const rect = svg.getBoundingClientRect();
+  const x = ((e.clientX - rect.left) / rect.width) * +wrap.dataset.w;
+  let best = pts[0];
+  for (const p of pts) if (Math.abs(p[0] - x) < Math.abs(best[0] - x)) best = p;
+  const ch = svg.querySelector('.crosshair'), dot = svg.querySelector('.dot');
+  ch.setAttribute('x1', best[0]); ch.setAttribute('x2', best[0]); ch.setAttribute('visibility', 'visible');
+  dot.setAttribute('cx', best[0]); dot.setAttribute('cy', best[1]); dot.setAttribute('visibility', 'visible');
+  showTip(`${fmtDate(best[2])}<br><b>${money(best[3])}</b>`, e.clientX, e.clientY);
+});
+document.addEventListener('pointerout', (e) => {
+  const hit = e.target.closest?.('.chart .hit');
+  if (!hit) return;
+  const svg = hit.closest('svg');
+  svg.querySelector('.crosshair').setAttribute('visibility', 'hidden');
+  svg.querySelector('.dot').setAttribute('visibility', 'hidden');
+  hideTip();
+});
+
+const meter = (frac, tipText = '', cls = '') => `<div class="meter ${cls}" ${tipText ? `data-tip="${esc(tipText)}"` : ''}><span style="width:${Math.max(0, Math.min(1, frac)) * 100}%"></span></div>`;
+const statusTag = (level) => `<span class="status ${level}"><span class="ink">${STATUS_LABEL[level]}</span></span>`;
+
+function insightList(items, limit = 99) {
+  if (!items.length) return '<div class="empty">Nothing to flag. Nice.</div>';
+  return `<ul class="list">${items.slice(0, limit).map((i) => `<li><div style="width:92px;flex:none">${statusTag(i.level)}</div><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${esc(i.detail)}</div></div>${i.tab ? `<a class="btn small" href="#${i.tab}">Open</a>` : ''}</li>`).join('')}</ul>`;
+}
+
+function upcomingList(items) {
+  if (!items.length) return '<div class="muted">No SIP debits or card bills in the next few days.</div>';
+  return `<ul class="list">${items.map((u) => `<li><div class="grow"><b>${esc(u.title)}</b><div class="muted small">${fmtDate(F.isoDate(u.date))} · ${u.inDays < 0 ? `${-u.inDays} day(s) ago` : u.inDays === 0 ? 'today' : `in ${u.inDays} day(s)`} · ${money(u.amount)}</div></div>
+    ${u.kind.startsWith('sip') ? `<button class="btn small" data-action="sip-paid" data-id="${u.ref.id}">Mark paid</button>` : `<button class="btn small" data-action="card-paid" data-id="${u.ref.id}">Paid in full</button>`}</li>`).join('')}</ul>`;
+}
+
+// ---------- pages ----------
+const pages = {};
+
+pages.dashboard = () => {
+  const S = summary(state);
+  const ins = insights(state);
+  const up = upcoming(state, Math.max(7, +state.settings.remindDaysAhead || 3));
+  const lesson = lessonForToday(state.learning.completed);
+  const total = Object.values(S.byClass).reduce((a, b) => a + b, 0);
+  const tgt = state.profile.targetAllocation;
+  const hist = state.history.slice(-365);
+  const first = !state.holdings.length;
+  return `
+  <div class="page-head"><div><h1>${state.profile.name ? `Hi ${esc(state.profile.name)}` : 'Your wealth'}</h1><div class="muted">${fmtDate(todayIso())}</div></div>
+    <div class="toolbar"><button class="btn" data-action="refresh-navs">Refresh fund NAVs</button><a class="btn primary" href="#holdings" data-action="add-holding">+ Add holding</a></div></div>
+  ${first ? `<div class="banner"><b>Start here.</b> Add your holdings, SIPs, cards and goals — or <button class="btn small" data-action="load-demo">load demo data</button> to explore first. Everything is stored only in this browser; export a backup from Settings.</div>` : ''}
+  <div class="grid kpis">
+    <div class="card kpi"><div class="label">Net worth</div><div class="value">${short(S.netWorth)}</div><div class="sub">Assets ${short(S.assets)} − debts ${short(S.liabilities)}</div></div>
+    <div class="card kpi"><div class="label">Invested</div><div class="value">${short(S.invested)}</div><div class="sub">Current ${short(S.assets)}</div></div>
+    <div class="card kpi"><div class="label">Gain</div><div class="value ${signCls(S.gain)}">${short(S.gain)}</div><div class="sub">XIRR ${pct(S.portfolioXirr)} · ${S.invested ? pct((S.gain / S.invested) * 100) : '—'} absolute</div></div>
+    <div class="card kpi"><div class="label">Monthly SIPs</div><div class="value">${short(S.sipMonthly)}</div><div class="sub">${state.sips.filter((s) => s.active !== false).length} active${state.profile.monthlyIncome ? ` · ${pct((S.sipMonthly / state.profile.monthlyIncome) * 100, 0)} of income` : ''}</div></div>
+  </div>
+  <div class="grid two">
+    <div class="card"><h2>Coming up</h2>${upcomingList(up)}</div>
+    <div class="card"><h2>Today's lesson <span class="badge">${esc(lesson.cat)}</span></h2><b>${esc(lesson.title)}</b><p class="muted small">${esc(lesson.body.slice(0, 180))}…</p><a class="btn small" href="#learn">Read &amp; take the quiz</a></div>
+  </div>
+  <div class="card"><h2>Suggestions</h2>${insightList(ins, 8)}</div>
+  <div class="grid two">
+    <div class="card"><h2>Allocation: actual vs target</h2>
+      <div class="legend">${Object.keys(ASSET_CLASSES).filter((k) => S.byClass[k] > 0 || tgt[k] > 0).map((k) => `<span><i style="background:${classColor(k)}"></i>${esc(ASSET_CLASSES[k])}</span>`).join('')}</div>
+      <div class="small muted">Actual</div>${stackBar(S.byClass, total)}
+      <div class="small muted">Target</div>${stackBar(tgt, Object.values(tgt).reduce((a, b) => a + (+b || 0), 0))}
+      <table><thead><tr><th>Class</th><th class="r">Value</th><th class="r">Actual</th><th class="r">Target</th></tr></thead><tbody>
+      ${Object.keys(ASSET_CLASSES).filter((k) => S.byClass[k] > 0 || tgt[k] > 0).map((k) => `<tr><td><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${classColor(k)};margin-right:6px"></i>${esc(ASSET_CLASSES[k])}</td><td class="r">${short(S.byClass[k])}</td><td class="r">${total ? pct((S.byClass[k] / total) * 100) : '—'}</td><td class="r">${pct(+tgt[k] || 0, 0)}</td></tr>`).join('')}
+      </tbody></table></div>
+    <div class="card"><h2>Net worth trend</h2>${lineChart(hist)}
+      <h3 style="margin-top:16px">Goals</h3>
+      ${state.goals.length ? state.goals.map((g) => { const st = goalStatus(g); return `<div style="margin-bottom:8px"><div class="small"><b>${esc(g.name)}</b> <span class="muted">· ${short(st.future)} by ${g.targetYear}</span></div>${meter(st.pct, `Projected ${short(st.projected)} of ${short(st.future)} (${pct(st.pct * 100, 0)})`, st.pct < 0.8 ? 'warn' : '')}</div>`; }).join('') : '<div class="muted small">No goals yet. <a href="#planner">Add one</a>.</div>'}
+    </div>
+  </div>
+  <p class="disclaimer">Wealth OS gives educational, rule-based suggestions, not personalised investment, tax or legal advice. Check current tax rules and product terms before acting.</p>`;
+};
+
+pages.holdings = () => {
+  const S = summary(state);
+  const rows = state.holdings.map((h) => {
+    const v = holdingValue(h), g = v - (+h.invested || 0), x = holdingXirr(h);
+    return `<tr><td><b>${esc(h.name)}</b><div class="muted small">${esc(HOLDING_TYPES[h.type]?.label || h.type)} · ${esc(ASSET_CLASSES[h.assetClass] || '')}${h.schemeCode ? ` · code ${esc(h.schemeCode)}` : ''}${h.navDate ? ` · NAV ${esc(h.navDate)}` : ''}</div></td>
+      <td class="r">${+h.units ? (+h.units).toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}</td>
+      <td class="r">${+h.price ? money(h.price, 2) : '—'}</td>
+      <td class="r">${money(h.invested)}</td><td class="r">${money(v)}</td>
+      <td class="r ${signCls(g)}">${money(g)}<div class="small">${+h.invested ? pct((g / h.invested) * 100) : ''}</div></td>
+      <td class="r">${pct(x)}</td><td class="r">${S.assets ? pct((v / S.assets) * 100) : '—'}</td>
+      <td><div class="toolbar"><button class="btn small" data-action="buy-holding" data-id="${h.id}">+ Buy</button><button class="btn small" data-action="edit-holding" data-id="${h.id}">Edit</button><button class="btn small danger" data-action="del-holding" data-id="${h.id}" aria-label="Delete">✕</button></div></td></tr>`;
+  }).join('');
+  const liab = state.liabilities.map((l) => `<tr><td><b>${esc(l.name)}</b></td><td class="r">${money(l.outstanding)}</td><td class="r">${pct(+l.rate)}</td><td class="r">${money(l.emi)}</td><td><div class="toolbar"><button class="btn small" data-action="edit-liab" data-id="${l.id}">Edit</button><button class="btn small danger" data-action="del-liab" data-id="${l.id}">✕</button></div></td></tr>`).join('');
+  return `
+  <div class="page-head"><div><h1>Holdings</h1><div class="muted">Everything you own, with live mutual-fund NAVs from mfapi.in.</div></div>
+    <div class="toolbar"><button class="btn" data-action="refresh-navs">Refresh NAVs</button><button class="btn primary" data-action="add-holding">+ Add holding</button></div></div>
+  <div class="card"><h2>Find an Indian mutual fund</h2>
+    <div class="toolbar"><input id="mf-q" placeholder="e.g. parag parikh flexi direct growth" style="max-width:420px"><button class="btn" data-action="mf-search">Search</button></div>
+    <div id="mf-results" class="small" style="margin-top:8px"></div></div>
+  <div class="card"><div class="table-wrap">${state.holdings.length ? `<table><thead><tr><th>Holding</th><th class="r">Units</th><th class="r">Price/NAV</th><th class="r">Invested</th><th class="r">Value</th><th class="r">Gain</th><th class="r">XIRR</th><th class="r">Weight</th><th></th></tr></thead><tbody>${rows}</tbody>
+    <tfoot><tr><th>Total</th><th></th><th></th><th class="r">${money(S.invested)}</th><th class="r">${money(S.assets)}</th><th class="r ${signCls(S.gain)}">${money(S.gain)}</th><th class="r">${pct(S.portfolioXirr)}</th><th></th><th></th></tr></tfoot></table>` : '<div class="empty">No holdings yet. Add mutual funds, stocks, EPF, PPF, FDs, gold, cash…</div>'}</div></div>
+  <div class="card"><div class="page-head" style="margin:0 0 8px"><h2 style="margin:0">Loans &amp; liabilities</h2><button class="btn" data-action="add-liab">+ Add loan</button></div>
+    ${state.liabilities.length ? `<table><thead><tr><th>Loan</th><th class="r">Outstanding</th><th class="r">Rate</th><th class="r">EMI</th><th></th></tr></thead><tbody>${liab}</tbody></table>` : '<div class="muted small">No loans recorded. Credit card balances are tracked under Credit cards.</div>'}</div>`;
+};
+
+pages.sips = () => {
+  const ym = todayIso().slice(0, 7);
+  const rows = [...state.sips].sort((a, b) => a.day - b.day).map((s) => {
+    const next = F.nextMonthlyOccurrence(+s.day, today());
+    const h = state.holdings.find((x) => x.id === s.holdingId);
+    return `<tr><td><b>${esc(s.name)}</b><div class="muted small">${h ? `→ ${esc(h.name)}` : 'Not linked to a holding'}${s.active === false ? ' · paused' : ''}</div></td>
+      <td class="r">${money(s.amount)}</td><td class="r">${s.day}</td><td>${fmtDate(F.isoDate(next))}</td><td class="r">${+s.stepUpPct ? pct(+s.stepUpPct, 0) + '/yr' : '—'}</td>
+      <td>${s.lastPaid === ym ? '<span class="status good"><span class="ink">Paid this month</span></span>' : '<span class="muted small">Not yet this month</span>'}</td>
+      <td><div class="toolbar"><button class="btn small" data-action="sip-paid" data-id="${s.id}">Mark paid</button><button class="btn small" data-action="edit-sip" data-id="${s.id}">Edit</button><button class="btn small danger" data-action="del-sip" data-id="${s.id}">✕</button></div></td></tr>`;
+  }).join('');
+  const total = state.sips.filter((s) => s.active !== false).reduce((a, s) => a + (+s.amount || 0), 0);
+  const avgStep = state.sips.length ? state.sips.reduce((a, s) => a + (+s.stepUpPct || 0), 0) / state.sips.length : 0;
+  const proj = [10, 15, 20].map((y) => `<td class="r">${short(F.sipFutureValue(total, 12, y, avgStep))}</td>`).join('');
+  return `
+  <div class="page-head"><div><h1>SIPs &amp; reminders</h1><div class="muted">Never miss a debit. Mark each SIP paid to log it into its holding.</div></div>
+    <div class="toolbar"><button class="btn" data-action="export-ics">Add reminders to my calendar (.ics)</button><button class="btn" data-action="enable-notify">${state.settings.notifications ? 'Browser alerts on' : 'Turn on browser alerts'}</button><button class="btn primary" data-action="add-sip">+ Add SIP</button></div></div>
+  <div class="card"><h2>Next ${Math.max(7, +state.settings.remindDaysAhead || 3)} days</h2>${upcomingList(upcoming(state, Math.max(7, +state.settings.remindDaysAhead || 3)))}</div>
+  <div class="card"><div class="table-wrap">${state.sips.length ? `<table><thead><tr><th>SIP</th><th class="r">Amount</th><th class="r">Day</th><th>Next debit</th><th class="r">Step-up</th><th>This month</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No SIPs yet.</div>'}</div></div>
+  <div class="card"><h2>Where your SIPs can take you</h2><p class="muted small">Total ${money(total)}/month with an average ${pct(avgStep, 0)} yearly step-up, assuming 12% a year (illustrative; equity returns are not guaranteed).</p>
+    <table><thead><tr><th></th><th class="r">10 years</th><th class="r">15 years</th><th class="r">20 years</th></tr></thead><tbody><tr><td>Projected corpus</td>${proj}</tr></tbody></table>
+    <p class="small muted">The .ics file adds monthly recurring events with alerts 2 days before each SIP and 3 days before each card due date. Import it into Google Calendar (Settings → Import), Apple Calendar or Outlook. Re-export when you add or change SIPs.</p></div>`;
+};
+
+pages.planner = () => {
+  const S = summary(state);
+  const cur = state.profile;
+  const plan = F.rebalancePlan(S.byClass, cur.targetAllocation, +state._newMoney || 0);
+  const goals = state.goals.map((g) => {
+    const st = goalStatus(g);
+    return `<tr><td><b>${esc(g.name)}</b><div class="muted small">${esc(g.priority || '')} priority · ${g.targetYear} · ${pct(+g.inflation, 0)} inflation · ${pct(+g.expectedReturn, 1)} return</div>${meter(st.pct, `${pct(st.pct * 100, 0)} funded on current plan`, st.pct < 0.8 ? 'warn' : '')}</td>
+      <td class="r">${short(g.target)}<div class="small muted">today's ₹</div></td><td class="r">${short(st.future)}</td><td class="r">${short(st.projected)}</td>
+      <td class="r">${money(g.monthly)}</td><td class="r ${st.gap > 0 ? 'neg' : 'pos'}">${money(st.need)}</td>
+      <td><div class="toolbar"><button class="btn small" data-action="edit-goal" data-id="${g.id}">Edit</button><button class="btn small danger" data-action="del-goal" data-id="${g.id}">✕</button></div></td></tr>`;
+  }).join('');
+  const c = state._calc || { monthly: 10000, rate: 12, years: 15, step: 10, lump: 0 };
+  const fv = F.sipFutureValue(c.monthly, c.rate, c.years, c.step) + F.lumpsumFV(c.lump, c.rate, c.years);
+  const inv = F.sipTotalInvested(c.monthly, c.years, c.step) + +c.lump;
+  const annualExp = (+cur.monthlyExpenses || 0) * 12;
+  return `
+  <div class="page-head"><div><h1>Strategic planner</h1><div class="muted">Goals, SIP maths, rebalancing and your financial-independence number.</div></div>
+    <div class="toolbar"><button class="btn primary" data-action="add-goal">+ Add goal</button></div></div>
+  <div class="card"><h2>Goals</h2><div class="table-wrap">${state.goals.length ? `<table><thead><tr><th>Goal</th><th class="r">Target</th><th class="r">Inflated target</th><th class="r">Projected</th><th class="r">Your SIP</th><th class="r">SIP needed</th><th></th></tr></thead><tbody>${goals}</tbody></table>` : '<div class="empty">Add goals like emergency fund, house, children\'s education, retirement.</div>'}</div>
+    <p class="small muted">"SIP needed" is a flat monthly amount from today, after counting what is already saved for the goal. Short goals (&lt;3 years) should use a low return (6–7%) because the money belongs in debt.</p></div>
+  <div class="grid two">
+    <div class="card"><h2>SIP calculator</h2>
+      <div class="form-grid" id="calc">
+        ${[['monthly', 'Monthly SIP', c.monthly], ['rate', 'Expected return % / yr', c.rate], ['years', 'Years', c.years], ['step', 'Yearly step-up %', c.step], ['lump', 'Lump sum today', c.lump]].map(([k, l, v]) => `<label class="field"><span>${l}</span><input type="number" step="any" data-calc="${k}" value="${v}"></label>`).join('')}
+      </div>
+      <table><tbody><tr><td>You invest</td><td class="r">${money(inv)}</td></tr><tr><td>Estimated value</td><td class="r"><b>${money(fv)}</b></td></tr><tr><td>Estimated gain</td><td class="r pos">${money(fv - inv)}</td></tr>
+      <tr><td>Value in today's money (6% inflation)</td><td class="r">${money(fv / Math.pow(1.06, c.years))}</td></tr></tbody></table></div>
+    <div class="card"><h2>Rebalancing</h2>
+      <label class="field"><span>New money to invest now (optional)</span><input type="number" step="any" data-newmoney value="${+state._newMoney || ''}" placeholder="0"></label>
+      <table><thead><tr><th>Class</th><th class="r">Now</th><th class="r">Target</th><th class="r">Action</th></tr></thead><tbody>
+      ${plan.filter((r) => r.current > 0 || r.targetPct > 0).map((r) => `<tr><td>${esc(ASSET_CLASSES[r.assetClass])}</td><td class="r">${pct(r.currentPct)}</td><td class="r">${pct(r.targetPct, 0)}</td><td class="r ${Math.abs(r.delta) < 1 ? '' : r.delta > 0 ? 'pos' : 'neg'}">${Math.abs(r.delta) < 1 ? 'OK' : r.delta > 0 ? `Add ${short(r.delta)}` : `Trim ${short(-r.delta)}`}</td></tr>`).join('')}
+      </tbody></table>
+      <p class="small muted">Prefer redirecting new money over selling. If you must sell, mind exit loads, STCG (≤12 months) and the ₹1.25 lakh yearly LTCG exemption. Change targets in Settings.</p></div>
+  </div>
+  <div class="grid three">
+    <div class="card kpi"><div class="label">Financial-independence number</div><div class="value">${annualExp ? short(F.fireNumber(annualExp, 3.33)) : '—'}</div><div class="sub">≈ 30× annual expenses (${short(annualExp)}), a 3.33% withdrawal rate suited to Indian inflation.</div></div>
+    <div class="card kpi"><div class="label">Progress to FI</div><div class="value">${annualExp ? pct((S.netWorth / F.fireNumber(annualExp, 3.33)) * 100) : '—'}</div>${annualExp ? meter(S.netWorth / F.fireNumber(annualExp, 3.33)) : '<div class="sub">Add expenses in Settings.</div>'}</div>
+    <div class="card kpi"><div class="label">Emergency fund</div><div class="value">${cur.monthlyExpenses ? `${(S.byClass.cash / cur.monthlyExpenses).toFixed(1)} mo` : '—'}</div><div class="sub">Target 6 months = ${short(6 * (+cur.monthlyExpenses || 0))}</div></div>
+  </div>`;
+};
+
+function parseRewards(s) {
+  const out = {};
+  String(s || '').split(',').forEach((p) => { const [k, v] = p.split(':').map((x) => x && x.trim()); if (k && Number.isFinite(+v)) out[k.toLowerCase()] = +v; });
+  return out;
+}
+
+pages.cards = () => {
+  const cats = new Set(['other']);
+  state.cards.forEach((c) => Object.keys(parseRewards(c.rewards)).forEach((k) => cats.add(k)));
+  const cat = state._cardCat && cats.has(state._cardCat) ? state._cardCat : [...cats][0];
+  const date = state._cardDate || todayIso();
+  const ranked = state.cards.map((c) => {
+    const r = parseRewards(c.rewards);
+    const rate = r[cat] ?? r.other ?? 0;
+    const cyc = F.cardCycleFor(date, +c.statementDay || 1, +c.dueDays || 20);
+    const util = +c.limit ? +c.outstanding / +c.limit : 0;
+    return { c, rate, cyc, util };
+  }).sort((a, b) => (a.util > 0.7) - (b.util > 0.7) || b.rate - a.rate || b.cyc.interestFreeDays - a.cyc.interestFreeDays);
+  const longest = Math.max(0, ...ranked.map((r) => r.cyc.interestFreeDays));
+  const totalLimit = state.cards.reduce((s, c) => s + (+c.limit || 0), 0);
+  const totalOut = state.cards.reduce((s, c) => s + (+c.outstanding || 0), 0);
+  return `
+  <div class="page-head"><div><h1>Credit cards</h1><div class="muted">Use cards for free credit and rewards — never for debt.</div></div>
+    <div class="toolbar"><button class="btn" data-action="export-ics">Due-date reminders (.ics)</button><button class="btn primary" data-action="add-card">+ Add card</button></div></div>
+  ${state.cards.length ? `
+  <div class="card"><h2>Which card should I swipe?</h2>
+    <div class="toolbar" style="margin-bottom:10px"><label class="field" style="margin:0">Category <select data-cardcat>${[...cats].map((k) => `<option ${k === cat ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label>
+      <label class="field" style="margin:0">Purchase date <input type="date" data-carddate value="${date}"></label></div>
+    <table><thead><tr><th>Card</th><th class="r">Reward on ${esc(cat)}</th><th class="r">Interest-free days</th><th>Bill due</th><th class="r">Utilisation</th></tr></thead><tbody>
+    ${ranked.map((r, i) => `<tr><td><b>${esc(r.c.name)}</b> ${i === 0 ? '<span class="badge">Best pick</span>' : ''}${r.cyc.interestFreeDays === longest && ranked.length > 1 ? ' <span class="badge">Longest float</span>' : ''}${r.util > 0.7 ? ' <span class="status serious"><span class="ink">Near limit</span></span>' : ''}</td><td class="r">${pct(r.rate, 1)}</td><td class="r">${r.cyc.interestFreeDays}</td><td>${fmtDate(F.isoDate(r.cyc.due))}</td><td class="r">${pct(r.util * 100, 0)}</td></tr>`).join('')}
+    </tbody></table></div>
+  <div class="grid three">
+    <div class="card kpi"><div class="label">Total outstanding</div><div class="value">${short(totalOut)}</div><div class="sub">of ${short(totalLimit)} limit</div></div>
+    <div class="card kpi"><div class="label">Overall utilisation</div><div class="value">${totalLimit ? pct((totalOut / totalLimit) * 100, 0) : '—'}</div>${meter(totalLimit ? totalOut / totalLimit / 0.6 : 0, 'Bar fills at 60%; keep it under the 30% mark (half way)', totalOut / totalLimit > 0.3 ? 'bad' : '')}<div class="sub">Keep under 30% (ideally 10%)</div></div>
+    <div class="card kpi"><div class="label">Annual fees at risk</div><div class="value">${money(state.cards.filter((c) => +c.feeWaiverSpend > (+c.spendYTD || 0)).reduce((s, c) => s + (+c.annualFee || 0), 0))}</div><div class="sub">Cards not yet at their fee-waiver spend</div></div>
+  </div>
+  <div class="grid two">${state.cards.map((c) => {
+    const u = +c.limit ? +c.outstanding / +c.limit : 0;
+    const next = c.dueDay ? F.nextMonthlyOccurrence(+c.dueDay, today()) : null;
+    const bestDay = +c.statementDay >= 28 ? 1 : +c.statementDay + 1;
+    const best = F.nextMonthlyOccurrence(bestDay, today());
+    return `<div class="card"><div class="page-head" style="margin:0 0 6px"><h3 style="margin:0">${esc(c.name)} <span class="muted small">${esc(c.bank || '')}</span></h3>
+      <div class="toolbar"><button class="btn small" data-action="card-paid" data-id="${c.id}">Paid in full</button><button class="btn small" data-action="edit-card" data-id="${c.id}">Edit</button><button class="btn small danger" data-action="del-card" data-id="${c.id}">✕</button></div></div>
+      <div class="small">Outstanding <b>${money(c.outstanding)}</b> of ${money(c.limit)}</div>${meter(u, `${pct(u * 100, 0)} utilised`, u > 0.5 ? 'bad' : u > 0.3 ? 'warn' : '')}
+      <ul class="list small">
+        <li><div class="grow">Statement on day ${esc(c.statementDay)} · due ${esc(c.dueDays)} days later${next ? ` · next due <b>${fmtDate(F.isoDate(next))}</b>` : ''}</div></li>
+        <li><div class="grow">Longest free credit: buy on or just after day ${bestDay} (next: ${fmtDate(F.isoDate(best))})</div></li>
+        <li><div class="grow">Rewards: ${esc(c.rewards || '—')}</div></li>
+        ${+c.feeWaiverSpend ? `<li><div class="grow">Fee waiver: ${money(c.spendYTD)} of ${money(c.feeWaiverSpend)} spent${meter((+c.spendYTD || 0) / +c.feeWaiverSpend)}</div></li>` : ''}
+        ${c.revolving ? '<li><div class="grow"><span class="status critical"><span class="ink">Carrying a balance</span></span> Clear this first — it costs 36–45% a year.</div></li>' : ''}
+      </ul></div>`;
+  }).join('')}</div>` : '<div class="empty">Add your cards with statement day, due gap and reward rates to get the "which card today" picker, utilisation and due-date reminders.</div>'}
+  <div class="card"><h2>Rules for using credit cards well</h2><ul class="small">
+    <li>Auto-pay the <b>total amount due</b>, never just the minimum.</li>
+    <li>Keep utilisation below 30% of the limit; pay mid-cycle before big statements.</li>
+    <li>Don't withdraw cash on a credit card — interest starts from day one, plus a fee.</li>
+    <li>Use EMI conversion only at 0% (check processing fee + GST); otherwise it is a loan.</li>
+    <li>Rewards are 1–5%. Never spend more to earn them, and don't chase fee waivers.</li>
+    <li>Keep your oldest card open; it lengthens your credit history.</li></ul></div>`;
+};
+
+pages.trading = () => {
+  const ts = F.tradeStats(state.trades);
+  const pc = state._pos || { capital: +state.profile.tradingCapital || 100000, risk: 1, entry: '', stop: '' };
+  const ps = F.positionSize(+pc.capital, +pc.risk, +pc.entry, +pc.stop);
+  const rows = [...state.trades].sort((a, b) => String(b.date).localeCompare(String(a.date))).map((t) => {
+    const p = F.tradePnl(t);
+    const rr = +t.stop && +t.entry ? Math.abs(+t.entry - +t.stop) : 0;
+    const r = p !== null && rr ? (p + (+t.fees || 0)) / (rr * +t.qty) : NaN;
+    return `<tr><td>${fmtDate(t.date)}</td><td><b>${esc(t.symbol)}</b><div class="muted small">${esc(t.strategy || '')}${t.notes ? ` · ${esc(t.notes)}` : ''}</div></td><td>${esc(t.side)}</td><td class="r">${esc(t.qty)}</td><td class="r">${money(t.entry, 2)}</td><td class="r">${+t.stop ? money(t.stop, 2) : '—'}</td><td class="r">${t.exit !== '' && t.exit != null ? money(t.exit, 2) : '<span class="badge">Open</span>'}</td>
+      <td class="r ${signCls(p)}">${p === null ? '—' : money(p)}</td><td class="r">${Number.isFinite(r) ? `${r.toFixed(1)}R` : '—'}</td>
+      <td><div class="toolbar"><button class="btn small" data-action="edit-trade" data-id="${t.id}">${p === null ? 'Close / edit' : 'Edit'}</button><button class="btn small danger" data-action="del-trade" data-id="${t.id}">✕</button></div></td></tr>`;
+  }).join('');
+  return `
+  <div class="page-head"><div><h1>Trading journal</h1><div class="muted">Small, rule-based, measured. Keep it a satellite to long-term wealth.</div></div>
+    <div class="toolbar"><button class="btn primary" data-action="add-trade">+ Log trade</button></div></div>
+  <div class="grid kpis">
+    <div class="card kpi"><div class="label">Net P&amp;L (closed)</div><div class="value ${signCls(ts.net)}">${short(ts.net)}</div><div class="sub">${ts.count} closed trades</div></div>
+    <div class="card kpi"><div class="label">Win rate</div><div class="value">${ts.count ? pct(ts.winRate * 100, 0) : '—'}</div><div class="sub">Avg win ${short(ts.avgWin)} · avg loss ${short(ts.avgLoss)}</div></div>
+    <div class="card kpi"><div class="label">Expectancy / trade</div><div class="value ${signCls(ts.expectancy)}">${ts.count ? short(ts.expectancy) : '—'}</div><div class="sub">Profit factor ${Number.isFinite(ts.profitFactor) ? ts.profitFactor.toFixed(2) : '∞'}</div></div>
+    <div class="card kpi"><div class="label">Losing streak</div><div class="value">${ts.currentLosingStreak}</div><div class="sub">Longest ${ts.maxLosingStreak}</div></div>
+  </div>
+  <div class="grid two">
+    <div class="card"><h2>Position-size calculator</h2><div class="form-grid">
+      ${[['capital', 'Trading capital'], ['risk', 'Risk per trade %'], ['entry', 'Entry price'], ['stop', 'Stop-loss price']].map(([k, l]) => `<label class="field"><span>${l}</span><input type="number" step="any" data-pos="${k}" value="${esc(pc[k])}"></label>`).join('')}</div>
+      <table><tbody><tr><td>Quantity</td><td class="r"><b>${ps.qty || '—'}</b></td></tr><tr><td>Position value</td><td class="r">${money(ps.positionValue)}</td></tr><tr><td>Loss if stop hits</td><td class="r neg">${money(ps.actualRisk || 0)}</td></tr><tr><td>Target for 2R</td><td class="r">${+pc.entry && +pc.stop ? money(+pc.entry + 2 * (+pc.entry - +pc.stop), 2) : '—'}</td></tr></tbody></table></div>
+    <div class="card checklist"><h2>Pre-trade checklist</h2>${state.profile.tradingRules.map((r, i) => `<label><input type="checkbox" id="rule-${i}"> ${esc(r)}</label>`).join('')}<p class="small muted">Edit your rules in Settings. Tick every box before you place an order.</p></div>
+  </div>
+  <div class="card"><div class="table-wrap">${state.trades.length ? `<table><thead><tr><th>Date</th><th>Symbol</th><th>Side</th><th class="r">Qty</th><th class="r">Entry</th><th class="r">Stop</th><th class="r">Exit</th><th class="r">P&amp;L</th><th class="r">R</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">Log your first trade with entry, stop and the reason.</div>'}</div></div>`;
+};
+
+pages.learn = () => {
+  const L = state.learning;
+  const lesson = state._lessonId ? LESSONS.find((l) => l.id === state._lessonId) : lessonForToday(L.completed);
+  const done = L.completed.includes(lesson.id);
+  const answered = L.quiz[lesson.id];
+  const cats = [...new Set(LESSONS.map((l) => l.cat))];
+  return `
+  <div class="page-head"><div><h1>Learn daily</h1><div class="muted">${L.completed.length} of ${LESSONS.length} lessons · streak ${L.streak || 0} day(s)</div></div></div>
+  ${meter(L.completed.length / LESSONS.length, `${L.completed.length}/${LESSONS.length} done`)}
+  <div class="grid two" style="margin-top:16px">
+    <div class="card"><span class="badge">${esc(lesson.cat)}</span><h2 style="margin-top:8px">${esc(lesson.title)}</h2>
+      <p class="lesson-body">${esc(lesson.body)}</p>
+      <div class="banner small"><b>Do this:</b> ${esc(lesson.action)}</div>
+      <div class="quiz"><b>${esc(lesson.quiz.q)}</b>${lesson.quiz.options.map((o, i) => `<button class="btn ${answered != null ? (i === lesson.quiz.answer ? 'right' : i === answered ? 'wrong' : '') : ''}" data-action="quiz" data-id="${lesson.id}" data-i="${i}" ${answered != null ? 'disabled' : ''}>${esc(o)}${answered != null && i === lesson.quiz.answer ? ' ✓' : ''}</button>`).join('')}</div>
+      <div class="toolbar" style="margin-top:12px">${done ? '<span class="status good"><span class="ink">Completed</span></span>' : `<button class="btn primary" data-action="lesson-done" data-id="${lesson.id}">Mark as learned</button>`}</div></div>
+    <div class="card"><h2>All lessons</h2>${cats.map((c) => `<h3 style="margin-top:12px">${esc(c)}</h3><ul class="list small">${LESSONS.filter((l) => l.cat === c).map((l) => `<li><div class="grow"><a href="#learn" data-action="open-lesson" data-id="${l.id}">${esc(l.title)}</a></div>${L.completed.includes(l.id) ? '<span class="status good"><span class="ink">Done</span></span>' : ''}</li>`).join('')}</ul>`).join('')}</div>
+  </div>
+  <div class="card"><h2>Keep learning (free, reputable)</h2><ul class="small">
+    <li>Zerodha Varsity — markets, trading, personal finance, taxation modules.</li>
+    <li>SEBI Investor (investor.sebi.gov.in) and AMFI investor-education pages.</li>
+    <li>RBI's financial-education material; NISM's free investor courses.</li>
+    <li>SPIVA India scorecard (S&amp;P) — active vs index fund results.</li>
+    <li>Books: <i>The Psychology of Money</i> (Housel), <i>Let's Talk Money</i> (Monika Halan), <i>The Little Book of Common Sense Investing</i> (Bogle), <i>Trading in the Zone</i> (Douglas).</li></ul></div>`;
+};
+
+pages.journal = () => {
+  const f = state._jf || 'all';
+  const types = { thought: 'Thought', thesis: 'Investment thesis', review: 'Monthly review', idea: 'Idea to research', lesson: 'Mistake / lesson' };
+  const items = state.journal.filter((j) => f === 'all' || j.type === f).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  return `
+  <div class="page-head"><div><h1>Thoughts &amp; investment journal</h1><div class="muted">Write down why before you act. Future you will thank you.</div></div>
+    <div class="toolbar"><select data-jf style="width:auto"><option value="all">All</option>${Object.entries(types).map(([k, v]) => `<option value="${k}" ${k === f ? 'selected' : ''}>${v}</option>`).join('')}</select><button class="btn primary" data-action="add-journal">+ New entry</button></div></div>
+  ${items.length ? items.map((j) => `<div class="card"><div class="page-head" style="margin:0 0 6px"><div><span class="badge">${esc(types[j.type] || j.type)}</span> <b>${esc(j.title)}</b> <span class="muted small">· ${fmtDate(j.date)}</span></div>
+    <div class="toolbar"><button class="btn small" data-action="edit-journal" data-id="${j.id}">Edit</button><button class="btn small danger" data-action="del-journal" data-id="${j.id}">✕</button></div></div>
+    <div style="white-space:pre-wrap">${esc(j.body)}</div>${j.tags ? `<div class="pill-row" style="margin-top:8px">${j.tags.split(',').map((t) => `<span class="badge">#${esc(t.trim())}</span>`).join('')}</div>` : ''}</div>`).join('') : '<div class="empty">No entries. Try a thesis for your biggest holding, or this month\'s review.</div>'}
+  <div class="card"><h2>Prompts</h2><ul class="small"><li>Why do I own this? What would make me sell?</li><li>What did I do with money this month, and why?</li><li>What mistake did I make, and what rule prevents it next time?</li><li>Which idea am I tempted by? What does the bear case say?</li></ul></div>`;
+};
+
+pages.settings = () => {
+  const p = state.profile;
+  const fields = [
+    ['name', 'Your name', 'text'], ['currency', 'Currency code', 'text'],
+    ['monthlyIncome', 'Monthly take-home income', 'number'], ['monthlyExpenses', 'Monthly expenses', 'number'],
+    ['termCover', 'Term insurance cover', 'number'], ['healthCover', 'Health insurance cover', 'number'],
+    ['tradingCapital', 'Trading capital cap', 'number'],
+  ];
+  return `
+  <div class="page-head"><div><h1>Settings</h1><div class="muted">Profile, targets, reminders and backups.</div></div></div>
+  <div class="card"><h2>Profile</h2><div class="form-grid">${fields.map(([k, l, t]) => `<label class="field"><span>${l}</span><input type="${t}" step="any" data-profile="${k}" value="${esc(p[k])}"></label>`).join('')}
+    <label class="field"><span>Risk profile</span><select data-profile="riskProfile">${['conservative', 'moderate', 'aggressive'].map((r) => `<option ${r === p.riskProfile ? 'selected' : ''}>${r}</option>`).join('')}</select></label></div>
+    <div class="toolbar"><span class="small muted">Suggested starting allocation for your risk profile:</span><button class="btn small" data-action="preset-alloc">Apply ${esc(p.riskProfile)} preset</button></div></div>
+  <div class="card"><h2>Target asset allocation (%)</h2><div class="form-grid">${Object.entries(ASSET_CLASSES).map(([k, l]) => `<label class="field"><span>${l}</span><input type="number" step="any" data-alloc="${k}" value="${+p.targetAllocation[k] || 0}"></label>`).join('')}</div>
+    <div class="small ${Object.values(p.targetAllocation).reduce((a, b) => a + (+b || 0), 0) === 100 ? 'muted' : 'neg'}">Total: ${Object.values(p.targetAllocation).reduce((a, b) => a + (+b || 0), 0)}% (should be 100%)</div></div>
+  <div class="card"><h2>Trading rules</h2><label class="field"><span>One rule per line</span><textarea data-rules>${esc(p.tradingRules.join('\n'))}</textarea></label></div>
+  <div class="card"><h2>Reminders</h2><div class="form-grid"><label class="field"><span>Warn me this many days ahead</span><input type="number" data-setting="remindDaysAhead" value="${esc(state.settings.remindDaysAhead)}"></label></div>
+    <div class="toolbar"><button class="btn" data-action="enable-notify">${state.settings.notifications ? 'Browser alerts are on' : 'Turn on browser alerts'}</button><button class="btn" data-action="export-ics">Export calendar (.ics)</button></div>
+    <p class="small muted">Browser alerts fire when Wealth OS is open. For alerts on your phone even when it's closed, import the .ics into Google Calendar.</p></div>
+  <div class="card"><h2>Backup &amp; data</h2><div class="toolbar">
+    <button class="btn" data-action="export-json">Export backup (.json)</button>
+    <label class="btn">Import backup<input type="file" accept="application/json,.json" data-import hidden></label>
+    <button class="btn" data-action="load-demo">Load demo data</button>
+    <button class="btn danger" data-action="reset">Erase everything</button></div>
+    <p class="small muted">Data lives in this browser's local storage. Export a backup regularly and keep it somewhere safe (it contains your financial details).</p></div>`;
+};
+
+// ---------- entity forms ----------
+const holdingFields = () => [
+  { key: 'name', label: 'Name', required: true, wide: true },
+  { key: 'type', label: 'Type', type: 'select', options: Object.fromEntries(Object.entries(HOLDING_TYPES).map(([k, v]) => [k, v.label])) },
+  { key: 'assetClass', label: 'Asset class', type: 'select', options: ASSET_CLASSES },
+  { key: 'units', label: 'Units / quantity', type: 'number', hint: 'Leave 0 for EPF, PPF, FD, cash' },
+  { key: 'price', label: 'Current price / NAV', type: 'number' },
+  { key: 'value', label: 'Current value (if no units)', type: 'number' },
+  { key: 'invested', label: 'Total invested', type: 'number' },
+  { key: 'startDate', label: 'First investment date', type: 'date', default: todayIso() },
+  { key: 'schemeCode', label: 'AMFI scheme code (MFs)', hint: 'Enables live NAV refresh' },
+];
+const sipFields = () => [
+  { key: 'name', label: 'Fund / SIP name', required: true, wide: true },
+  { key: 'amount', label: 'Monthly amount', type: 'number', required: true },
+  { key: 'day', label: 'Debit day of month (1–31)', type: 'number', required: true, default: 5 },
+  { key: 'stepUpPct', label: 'Yearly step-up %', type: 'number', default: 10 },
+  { key: 'holdingId', label: 'Logs into holding', type: 'select', options: { '': '— none —', ...Object.fromEntries(state.holdings.map((h) => [h.id, h.name])) } },
+  { key: 'active', label: 'Active', type: 'checkbox', default: true },
+];
+const goalFields = () => [
+  { key: 'name', label: 'Goal', required: true, wide: true },
+  { key: 'target', label: "Target in today's money", type: 'number', required: true },
+  { key: 'targetYear', label: 'Target year', type: 'number', default: today().getFullYear() + 10 },
+  { key: 'inflation', label: 'Inflation % / yr', type: 'number', default: 6, hint: 'Education 8–10%, general 6%' },
+  { key: 'expectedReturn', label: 'Expected return % / yr', type: 'number', default: 11, hint: '<3y: 6–7%, 3–7y: 8–9%, 7y+: 10–12%' },
+  { key: 'saved', label: 'Already saved for it', type: 'number', default: 0 },
+  { key: 'monthly', label: 'Monthly SIP towards it', type: 'number', default: 0 },
+  { key: 'priority', label: 'Priority', type: 'select', options: { high: 'High', medium: 'Medium', low: 'Low' } },
+];
+const cardFields = () => [
+  { key: 'name', label: 'Card name', required: true }, { key: 'bank', label: 'Bank' },
+  { key: 'limit', label: 'Credit limit', type: 'number' }, { key: 'outstanding', label: 'Current outstanding', type: 'number', default: 0 },
+  { key: 'statementDay', label: 'Statement day (1–31)', type: 'number', required: true, default: 1 },
+  { key: 'dueDays', label: 'Days from statement to due', type: 'number', default: 20 },
+  { key: 'dueDay', label: 'Due day of month', type: 'number', hint: 'For reminders' },
+  { key: 'annualFee', label: 'Annual fee', type: 'number', default: 0 },
+  { key: 'feeWaiverSpend', label: 'Fee-waiver spend / yr', type: 'number', default: 0 },
+  { key: 'spendYTD', label: 'Spent this card-year', type: 'number', default: 0 },
+  { key: 'rewards', label: 'Reward % by category', wide: true, placeholder: 'online:5, dining:3, travel:2, other:1', hint: 'category:percent, comma-separated; include "other"' },
+  { key: 'revolving', label: 'I am carrying a balance month to month', type: 'checkbox' },
+];
+const tradeFields = () => [
+  { key: 'date', label: 'Entry date', type: 'date', default: todayIso() }, { key: 'symbol', label: 'Symbol', required: true },
+  { key: 'side', label: 'Side', type: 'select', options: { long: 'Long', short: 'Short' } }, { key: 'qty', label: 'Quantity', type: 'number', required: true },
+  { key: 'entry', label: 'Entry price', type: 'number', required: true }, { key: 'stop', label: 'Stop-loss', type: 'number' },
+  { key: 'exit', label: 'Exit price (blank if open)', type: 'number' }, { key: 'exitDate', label: 'Exit date', type: 'date' },
+  { key: 'fees', label: 'Charges (brokerage, STT…)', type: 'number', default: 0 }, { key: 'strategy', label: 'Setup / strategy' },
+  { key: 'notes', label: 'Why I took it / what happened', type: 'textarea', wide: true },
+];
+const journalFields = () => [
+  { key: 'date', label: 'Date', type: 'date', default: todayIso() },
+  { key: 'type', label: 'Type', type: 'select', options: { thought: 'Thought', thesis: 'Investment thesis', review: 'Monthly review', idea: 'Idea to research', lesson: 'Mistake / lesson' } },
+  { key: 'title', label: 'Title', required: true, wide: true },
+  { key: 'body', label: 'Notes', type: 'textarea', wide: true },
+  { key: 'tags', label: 'Tags (comma-separated)', wide: true },
+];
+
+async function crud(coll, fieldsFn, title, id, prefill = {}) {
+  const existing = id ? state[coll].find((x) => x.id === id) : null;
+  const vals = await openForm(`${existing ? 'Edit' : 'Add'} ${title}`, fieldsFn(), existing || prefill);
+  if (!vals) return null;
+  if (existing) Object.assign(existing, vals);
+  else state[coll].push({ id: uid(), ...prefill, ...vals });
+  persist(); render();
+  return existing || state[coll][state[coll].length - 1];
+}
+function remove(coll, id, what) {
+  const item = state[coll].find((x) => x.id === id);
+  if (!item || !confirm(`Delete ${what} "${item.name || item.title || item.symbol}"?`)) return;
+  state[coll] = state[coll].filter((x) => x.id !== id);
+  if (coll === 'holdings') state.sips.forEach((s) => { if (s.holdingId === id) s.holdingId = ''; });
+  persist(); render();
+}
+
+// ---------- NAV / mfapi.in ----------
+async function fetchLatestNav(code) {
+  const r = await fetch(`https://api.mfapi.in/mf/${encodeURIComponent(code)}/latest`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const j = await r.json();
+  const d = j.data && j.data[0];
+  if (!d) throw new Error('no data');
+  const [dd, mm, yy] = d.date.split('-');
+  return { nav: +d.nav, date: `${yy}-${mm}-${dd}`, name: j.meta?.scheme_name };
+}
+async function refreshNavs() {
+  const list = state.holdings.filter((h) => h.schemeCode);
+  if (!list.length) return toast('Add an AMFI scheme code to a mutual fund first (use the fund search on Holdings).');
+  toast('Fetching NAVs…');
+  let ok = 0;
+  await Promise.all(list.map(async (h) => {
+    try { const n = await fetchLatestNav(h.schemeCode); h.price = n.nav; h.navDate = n.date; ok++; } catch (e) { console.warn('NAV failed', h.name, e); }
+  }));
+  persist(); render();
+  toast(`Updated ${ok} of ${list.length} fund NAVs${ok < list.length ? ' (some failed — check the codes or your connection)' : ''}.`);
+}
+async function mfSearch() {
+  const q = $('#mf-q').value.trim();
+  const out = $('#mf-results');
+  if (q.length < 3) { out.textContent = 'Type at least 3 characters.'; return; }
+  out.textContent = 'Searching…';
+  try {
+    const r = await fetch(`https://api.mfapi.in/mf/search?q=${encodeURIComponent(q)}`);
+    const list = (await r.json()).slice(0, 15);
+    out.innerHTML = list.length ? `<ul class="list">${list.map((m) => `<li><div class="grow">${esc(m.schemeName)} <span class="muted">· ${m.schemeCode}</span></div><button class="btn small" data-action="add-from-mf" data-code="${m.schemeCode}" data-name="${esc(m.schemeName)}">Add</button></li>`).join('')}</ul>` : 'No matches.';
+  } catch (e) {
+    out.textContent = 'Could not reach mfapi.in. You can still add the fund manually.';
+  }
+}
+
+// ---------- reminders ----------
+function notifyIfDue() {
+  if (!state.settings.notifications || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const key = 'wealth-os:notified';
+  if (localStorage.getItem(key) === todayIso()) return;
+  const due = upcoming(state, +state.settings.remindDaysAhead || 3);
+  if (!due.length) return;
+  new Notification('Wealth OS reminders', { body: due.map((u) => `${u.title} — ${u.inDays <= 0 ? 'today/overdue' : `in ${u.inDays}d`}`).join('\n') });
+  localStorage.setItem(key, todayIso());
+}
+
+async function markSipPaid(id) {
+  const s = state.sips.find((x) => x.id === id);
+  if (!s) return;
+  const t = today();
+  const thisMonth = F.clampedDate(t.getFullYear(), t.getMonth(), +s.day);
+  const occ = thisMonth <= t || s.lastPaid !== F.isoDate(thisMonth).slice(0, 7) ? thisMonth : F.nextMonthlyOccurrence(+s.day, t);
+  const h = state.holdings.find((x) => x.id === s.holdingId);
+  const vals = await openForm(`Log SIP: ${s.name}`, [
+    { key: 'date', label: 'Debit date', type: 'date' },
+    { key: 'amount', label: 'Amount', type: 'number' },
+    { key: 'units', label: 'Units allotted (optional)', type: 'number', hint: h && +h.price ? `Estimated from NAV ${h.price}` : 'Find it in the AMC/RTA SMS or email' },
+  ], { date: F.isoDate(occ), amount: s.amount, units: h && +h.price ? +(s.amount / h.price).toFixed(3) : '' }, { okLabel: 'Mark paid' });
+  if (!vals) return;
+  s.lastPaid = vals.date.slice(0, 7);
+  if (h) {
+    h.txns.push({ date: vals.date, amount: +vals.amount, units: +vals.units || 0 });
+    h.invested = (+h.invested || 0) + +vals.amount;
+    if (+vals.units) h.units = (+h.units || 0) + +vals.units;
+    else if (!(+h.units > 0)) h.value = (+h.value || 0) + +vals.amount;
+  }
+  persist(); render(); toast('SIP logged.');
+}
+
+// ---------- events ----------
+const actions = {
+  'toggle-nav': () => $('#nav').classList.toggle('open'),
+  'load-demo': () => { if (state.holdings.length && !confirm('Replace your current data with demo data?')) return; state = Store.demoState(); persist(); render(); toast('Demo data loaded. Erase it from Settings when you are ready.'); },
+  reset: () => { if (!confirm('Erase all Wealth OS data in this browser? Export a backup first if you need it.')) return; state = Store.emptyState(); Store.save(state); render(); },
+  'export-json': () => Store.download(Store.exportJson(state), `wealth-os-backup-${todayIso()}.json`),
+  'export-ics': () => { if (!state.sips.length && !state.cards.length) return toast('Add SIPs or cards first.'); Store.download(Store.buildIcs(state), 'wealth-os-reminders.ics'); toast('Calendar file downloaded — import it into your calendar app.'); },
+  'enable-notify': async () => {
+    if (!('Notification' in window)) return toast('This browser does not support notifications. Use the calendar export.');
+    const perm = await Notification.requestPermission();
+    state.settings.notifications = perm === 'granted';
+    persist(); render(); notifyIfDue();
+    toast(perm === 'granted' ? 'Alerts on while Wealth OS is open.' : 'Permission denied — use the calendar export instead.');
+  },
+  'refresh-navs': refreshNavs,
+  'mf-search': mfSearch,
+  'add-from-mf': async (el) => {
+    let price = '', navDate = '';
+    try { const n = await fetchLatestNav(el.dataset.code); price = n.nav; navDate = n.date; } catch { /* manual */ }
+    const h = await crud('holdings', holdingFields, 'holding', null, { name: el.dataset.name, schemeCode: el.dataset.code, type: 'mutual_fund', assetClass: /debt|liquid|gilt|bond|overnight|money market/i.test(el.dataset.name) ? 'debt' : /gold/i.test(el.dataset.name) ? 'gold' : 'equity', price, navDate, units: 0, txns: [] });
+    if (h) afterHoldingSave(h);
+  },
+  'add-holding': async () => { const h = await crud('holdings', holdingFields, 'holding', null, { type: 'mutual_fund', assetClass: 'equity', txns: [] }); if (h) afterHoldingSave(h); },
+  'edit-holding': async (el) => { const h = await crud('holdings', holdingFields, 'holding', el.dataset.id); if (h) afterHoldingSave(h); },
+  'del-holding': (el) => remove('holdings', el.dataset.id, 'holding'),
+  'buy-holding': async (el) => {
+    const h = state.holdings.find((x) => x.id === el.dataset.id);
+    const v = await openForm(`Record purchase: ${h.name}`, [{ key: 'date', label: 'Date', type: 'date' }, { key: 'amount', label: 'Amount', type: 'number', required: true }, { key: 'units', label: 'Units', type: 'number' }], { date: todayIso(), units: '' }, { okLabel: 'Record' });
+    if (!v) return;
+    h.txns.push({ date: v.date, amount: +v.amount, units: +v.units || 0 });
+    h.invested = (+h.invested || 0) + +v.amount;
+    if (+v.units) h.units = (+h.units || 0) + +v.units; else if (!(+h.units > 0)) h.value = (+h.value || 0) + +v.amount;
+    persist(); render();
+  },
+  'add-liab': () => crud('liabilities', () => [{ key: 'name', label: 'Loan', required: true }, { key: 'outstanding', label: 'Outstanding', type: 'number' }, { key: 'rate', label: 'Interest % / yr', type: 'number' }, { key: 'emi', label: 'EMI', type: 'number' }], 'loan'),
+  'edit-liab': (el) => crud('liabilities', () => [{ key: 'name', label: 'Loan', required: true }, { key: 'outstanding', label: 'Outstanding', type: 'number' }, { key: 'rate', label: 'Interest % / yr', type: 'number' }, { key: 'emi', label: 'EMI', type: 'number' }], 'loan', el.dataset.id),
+  'del-liab': (el) => remove('liabilities', el.dataset.id, 'loan'),
+  'add-sip': () => crud('sips', sipFields, 'SIP', null, { active: true, lastPaid: null }),
+  'edit-sip': (el) => crud('sips', sipFields, 'SIP', el.dataset.id),
+  'del-sip': (el) => remove('sips', el.dataset.id, 'SIP'),
+  'sip-paid': (el) => markSipPaid(el.dataset.id),
+  'add-goal': () => crud('goals', goalFields, 'goal'),
+  'edit-goal': (el) => crud('goals', goalFields, 'goal', el.dataset.id),
+  'del-goal': (el) => remove('goals', el.dataset.id, 'goal'),
+  'add-card': () => crud('cards', cardFields, 'card'),
+  'edit-card': (el) => crud('cards', cardFields, 'card', el.dataset.id),
+  'del-card': (el) => remove('cards', el.dataset.id, 'card'),
+  'card-paid': (el) => { const c = state.cards.find((x) => x.id === el.dataset.id); if (!c) return; c.outstanding = 0; c.revolving = false; persist(); render(); toast(`${c.name} marked paid in full.`); },
+  'add-trade': () => crud('trades', tradeFields, 'trade'),
+  'edit-trade': (el) => crud('trades', tradeFields, 'trade', el.dataset.id),
+  'del-trade': (el) => remove('trades', el.dataset.id, 'trade'),
+  'add-journal': () => crud('journal', journalFields, 'entry'),
+  'edit-journal': (el) => crud('journal', journalFields, 'entry', el.dataset.id),
+  'del-journal': (el) => remove('journal', el.dataset.id, 'entry'),
+  'open-lesson': (el) => { state._lessonId = el.dataset.id; render(); scrollTo(0, 0); },
+  quiz: (el) => { state.learning.quiz[el.dataset.id] = +el.dataset.i; persist(); render(); },
+  'lesson-done': (el) => {
+    const L = state.learning;
+    if (!L.completed.includes(el.dataset.id)) L.completed.push(el.dataset.id);
+    const d = todayIso();
+    if (L.lastDate !== d) { L.streak = L.lastDate && F.daysBetween(L.lastDate, d) === 1 ? (L.streak || 0) + 1 : 1; L.lastDate = d; }
+    state._lessonId = null;
+    persist(); render(); toast('Nice — lesson done. See you tomorrow.');
+  },
+  'preset-alloc': () => {
+    const presets = {
+      conservative: { equity: 35, debt: 45, gold: 10, cash: 10, real_estate: 0, alt: 0 },
+      moderate: { equity: 60, debt: 25, gold: 10, cash: 5, real_estate: 0, alt: 0 },
+      aggressive: { equity: 75, debt: 12, gold: 8, cash: 5, real_estate: 0, alt: 0 },
+    };
+    state.profile.targetAllocation = { ...presets[state.profile.riskProfile] };
+    persist(); render();
+  },
+};
+
+function afterHoldingSave(h) {
+  if (!Array.isArray(h.txns)) h.txns = [];
+  if (!h.txns.length && +h.invested > 0) h.txns.push({ date: h.startDate || todayIso(), amount: +h.invested, units: +h.units || 0 });
+  if (HOLDING_TYPES[h.type] && !h.assetClass) h.assetClass = HOLDING_TYPES[h.type].cls;
+  persist(); render();
+}
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el || !actions[el.dataset.action]) return;
+  if (el.tagName === 'A' && el.dataset.action !== 'open-lesson') e.preventDefault();
+  actions[el.dataset.action](el);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'mf-q') mfSearch(); });
+
+// inputs that update live (calculators, settings)
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.profile) { const k = t.dataset.profile; state.profile[k] = t.type === 'number' ? +t.value : t.value; persist(); render(); }
+  else if (t.dataset.alloc) { state.profile.targetAllocation[t.dataset.alloc] = +t.value; persist(); render(); }
+  else if (t.dataset.rules !== undefined && t.matches('[data-rules]')) { state.profile.tradingRules = t.value.split('\n').map((x) => x.trim()).filter(Boolean); persist(); }
+  else if (t.dataset.setting) { state.settings[t.dataset.setting] = +t.value; persist(); }
+  else if (t.matches('[data-import]')) {
+    const file = t.files[0];
+    if (!file) return;
+    file.text().then((txt) => { try { state = Store.importJson(txt); persist(); render(); toast('Backup restored.'); } catch (err) { alert(err.message); } });
+  } else if (t.matches('[data-cardcat]')) { state._cardCat = t.value; render(); }
+  else if (t.matches('[data-carddate]')) { state._cardDate = t.value; render(); }
+  else if (t.matches('[data-jf]')) { state._jf = t.value; render(); }
+  else if (t.dataset.calc) { state._calc = { ...(state._calc || { monthly: 10000, rate: 12, years: 15, step: 10, lump: 0 }), [t.dataset.calc]: +t.value }; render(); }
+  else if (t.matches('[data-newmoney]')) { state._newMoney = +t.value; render(); }
+  else if (t.dataset.pos) { state._pos = { ...(state._pos || { capital: +state.profile.tradingCapital || 100000, risk: 1, entry: '', stop: '' }), [t.dataset.pos]: t.value }; render(); }
+});
+
+// ---------- router ----------
+function currentTab() {
+  const t = location.hash.slice(1);
+  return pages[t] ? t : 'dashboard';
+}
+function render() {
+  const tab = currentTab();
+  // keep focus position for live inputs
+  const active = document.activeElement;
+  const sel = active && active.matches?.('input[data-calc],input[data-pos],input[data-newmoney]') ? `[data-${Object.keys(active.dataset)[0]}${active.dataset.calc ? `="${active.dataset.calc}"` : active.dataset.pos ? `="${active.dataset.pos}"` : ''}]` : null;
+  main.innerHTML = pages[tab]();
+  document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
+  if (sel) { const el = $(sel, main); if (el) el.focus(); }
+}
+addEventListener('hashchange', () => { hideTip(); $('#nav').classList.remove('open'); state._lessonId = null; render(); main.focus({ preventScroll: true }); scrollTo(0, 0); });
+
+render();
+notifyIfDue();
