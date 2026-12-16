@@ -41,7 +41,7 @@ Everything works from a phone browser; no computer is needed. The quickest way i
 1. **Mutual funds:** download the Groww mutual-fund holdings report (.xlsx) and pick it; or, if you ever have one, request a *Detailed* CAS from camsonline.com (CAMS+KFintech), download the PDF from the email, and pick it in *Guided setup* or *Import files*. Type the statement password; the PDF is decrypted and read on the device (PDF.js plus `js/caspdf.js`, a port of casparser's parser). Fund codes for live NAVs are looked up on mfapi.in by ISIN.
 2. **Demat stocks:** your broker's holdings report (.xlsx/.csv, e.g. Groww), which also has average buy prices. (A casparser JSON of the CDSL/NSDL statement also works, if you have one; the depository PDF itself isn't read on the device yet.)
 3. **Trades:** your broker's order history / tradebook export.
-4. **Bank, cards, EPF, NPS, insurance:** each month, download the statement from the app and pick it in *Monthly update* (steps for YONO, Canara ai1, SBI Card, EPFO/UMANG, NPS by Protean, SBI Life Smart Care, LIC Digital are on that page). The parsers are in `js/statements.js`; months are stored in `js/ledger.js`. Layouts are modelled on typical downloads and tested on synthetic files, so tell the author about any misread.
+4. **Bank, cards, EPF, NPS, insurance:** these PDFs are password-protected and can only be exported as PDF, so the app opens them on the phone: type the password, or give your birth date / mobile digits / account number once and the usual formats are tried; the password that works can be remembered on that phone only (never in backups). Each month, download the statement from the app and pick it in *Monthly update* (steps for YONO, Canara ai1, SBI Card, EPFO/UMANG, NPS by Protean, SBI Life Smart Care, LIC Digital are on that page). The parsers are in `js/statements.js`; months are stored in `js/ledger.js`. Layouts are modelled on typical downloads and tested on synthetic files, so tell the author about any misread.
 5. **PPF, FD, RD, loans:** a short form each in *Guided setup*, then type the balance in *Monthly update*.
 
 Statements never leave your browser. Personal fields in them (PAN, email, address, phone) are not stored.
@@ -66,6 +66,7 @@ js/lessons.js         daily lessons + quizzes
 js/caspdf.js          CAMS/KFintech CAS PDF reader (port of casparser's parser, on PDF.js) and the shared PDF opener
 js/statements.js      Bank / card / EPF / NPS / insurance statement readers (PDF lines or spreadsheet rows)
 js/ledger.js          Month-by-month ledger and the Month by month calculations
+js/passwords.js       Statement-PDF password formats (SBI e-mail/YONO, Canara, card bills) tried from facts you type once
 js/tasks.js           to-do list, guided-setup catalogue, monthly-update list (tested)
 js/importers.js       casparser JSON, CSV/XLSX readers, column detection, tradebook pairing, merge logic (tested)
 sw.js, manifest.webmanifest, icons/   installable phone app, works offline

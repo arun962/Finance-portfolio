@@ -81,7 +81,7 @@ test('categories', () => {
 });
 
 test('bank PDF whose headers are unknown still reads, direction from the running balance', async () => {
-  const r = await read('odd-bank-statement.pdf');
+  const r = await read('odd-bank-statement.pdf', '43210150890');
   assert.equal(r.kind, 'bank'); assert.equal(r.how, 'lines');
   assert.deepEqual(r.txns.map((t) => t.amount), [95000, -640, -10000, 1200]);
   assert.match(r.txns[1].desc, /SWIGGY ORDER 8821 BANGALORE/, 'wrapped description joined');

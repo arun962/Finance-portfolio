@@ -514,8 +514,8 @@ export function parseStatementRows(rows, nameHint = '') {
 function warningsFor(p) {
   const w = [];
   if (p.kind === 'unknown') w.push('This PDF was not recognised as a bank statement, card bill, EPF passbook, NPS statement or policy document.');
-  if (p.sample && !p.sample.length) w.push('This PDF has no readable text; it is probably a scanned image. Download the statement again as a text PDF, or as Excel/CSV.');
-  if (p.kind === 'bank' && !p.txns?.length) w.push('No transactions were recognised. If this is a bank statement, try the Excel download instead of PDF, or send the header row so the reader can be taught it.');
+  if (p.sample && !p.sample.length) w.push('This PDF has no readable text; it is probably a scanned image. Download the statement again as a text PDF (not a photo or scan).');
+  if (p.kind === 'bank' && !p.txns?.length) w.push('No transactions were recognised. If this is a bank statement, use the details below to teach the reader your layout.');
   if (p.kind === 'bank' && p.txns?.length && p.consistency != null && p.txns.length > 2 && p.consistency < 0.8) w.push(`The running balance doesn't fully agree with the amounts read (${Math.round(p.consistency * 100)}% of rows match), so some rows may be misread. Check the totals below before saving.`);
   if (p.kind === 'bank' && p.txns?.length && !p.current) w.push('No running balance column was found, so the closing balance is unknown; enter it by hand.');
   if (p.kind === 'card' && p.summary.bill == null) w.push('The total amount due was not found on this bill; enter it by hand.');

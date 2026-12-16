@@ -6,6 +6,7 @@ import * as I from './importers.js';
 import * as T from './tasks.js';
 import * as L from './ledger.js';
 import * as St from './statements.js';
+import { candidatePasswords, PASSWORD_RULES } from './passwords.js';
 import { summary, holdingValue, holdingXirr, goalStatus, upcoming, insights } from './insights.js';
 
 let state = Store.load();
@@ -429,8 +430,8 @@ pages.setup = () => {
 // ---------- monthly update ----------
 // ---------- statements from your apps (bank, card, EPF, NPS, insurance), read on the device ----------
 const APP_SOURCES = [
-  { id: 'yono', icon: '🏦', name: 'SBI savings (YONO)', log: 'bank:SBI', steps: ['Open <b>YONO SBI</b> → <b>Accounts</b> → tap your savings account.', 'Tap <b>Account statement</b> (or "Download statement"), choose <b>last month</b> or a date range.', 'Download as <b>PDF</b> (Excel also works). If it asks for a password, the rule is in the app or email message.', 'Come back and tap <b>Pick a statement</b>.'] },
-  { id: 'canara', icon: '🏦', name: 'Canara Bank (ai1)', log: 'bank:Canara Bank', steps: ['Open <b>Canara ai1</b> → <b>Accounts</b> → your account → <b>Statement</b>.', 'Choose the period (last month) and <b>Download</b> the PDF.', 'Come back and tap <b>Pick a statement</b>.'] },
+  { id: 'yono', icon: '🏦', name: 'SBI savings (YONO)', log: 'bank:SBI', steps: ['Open <b>YONO SBI</b> → <b>Accounts</b> → tap your savings account.', 'Tap <b>Account statement</b> (or "Download statement"), choose <b>last month</b> or a date range.', 'Download as <b>PDF</b>. It is password-protected: when you pick it here, enter the password, or fill in your birth date and mobile digits and the usual formats are tried for you.', 'Come back and tap <b>Pick a statement</b>.'] },
+  { id: 'canara', icon: '🏦', name: 'Canara Bank (ai1)', log: 'bank:Canara Bank', steps: ['Open <b>Canara ai1</b> → <b>Accounts</b> → your account → <b>Statement</b>.', 'Choose the period (last month) and <b>Download</b> the PDF. If it is protected, the app tries the usual passwords for you.', 'Come back and tap <b>Pick a statement</b>.'] },
   { id: 'card', icon: '💳', name: 'SBI credit card bills', log: 'card:', steps: ['Open the <b>SBI Card</b> app → <b>Statements</b> → pick the month → <b>Download</b>. The same PDF also arrives by email each month.', 'It is password-protected; the password rule is printed in the statement email.', 'Pick it here. Do this for each card; the bill, due date and spends by category are read.'] },
   { id: 'epf', icon: '🏢', name: 'EPF passbook', log: 'epf:', steps: ['Open <b>UMANG</b> → EPFO → <b>View Passbook</b> → your member ID → <b>Download</b>. Or sign in at <b>passbook.epfindia.gov.in</b> and download the passbook PDF.', 'Pick it here. Every month\'s contribution is recorded separately.'] },
   { id: 'nps', icon: '🧓', name: 'NPS (Protean)', log: 'nps:', steps: ['Open the <b>NPS by Protean</b> app → <b>Transaction statement</b>, choose the period, download (or email) the PDF.', 'Pick it here. Value and each month\'s contribution are read.'] },
@@ -596,7 +597,7 @@ async function readXlsLike(file) {
   const buf = await file.arrayBuffer();
   const head = new Uint8Array(buf.slice(0, 8));
   if (head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0) {
-    throw new Error('This is an old binary Excel (.xls) file. Download the PDF from the app instead, or open the file in Google Sheets and download it as .xlsx.');
+    throw new Error('This is an old binary Excel (.xls) file. Use the PDF download from the app instead.');
   }
   const text = new TextDecoder().decode(buf);
   return /^\s*</.test(text) ? St.rowsFromHtml(text) : I.parseCsv(text);
@@ -883,6 +884,9 @@ pages.settings = () => {
   <div class="card"><h2>Reminders</h2><div class="form-grid"><label class="field"><span>Warn me this many days ahead</span><input type="number" data-setting="remindDaysAhead" value="${esc(state.settings.remindDaysAhead)}"></label></div>
     <div class="toolbar"><button class="btn" data-action="enable-notify">${state.settings.notifications ? 'Browser alerts are on' : 'Turn on browser alerts'}</button><button class="btn" data-action="export-ics">Export calendar (.ics)</button></div>
     <p class="small muted">Browser alerts fire when Wealth OS is open. For alerts on your phone even when it's closed, import the .ics into Google Calendar.</p></div>
+  <div class="card"><h2>Statement passwords</h2>
+    <p class="small muted">${savedPasswords().length ? `${plural(savedPasswords().length, 'password')} remembered on this phone so your statements open without asking. They are not included in backups.` : 'None remembered. When you open a protected statement you can choose to remember the password that works, on this phone only.'}</p>
+    ${savedPasswords().length ? '<button class="btn danger" data-action="pw-forget">Forget remembered passwords</button>' : ''}</div>
   <div class="card"><h2>Backup &amp; data</h2><div class="toolbar">
     <button class="btn" data-action="export-json">Export backup (.json)</button>
     <label class="btn">Import backup<input type="file" accept="application/json,.json" data-import hidden></label>
@@ -1100,44 +1104,69 @@ async function loadPdfJs() {
   return pdfjsLib;
 }
 
-async function askPassword(fileName, wrong) {
-  const v = await openForm(wrong ? 'Wrong password, try again' : 'Statement password', [
-    { key: 'pw', label: `Password for ${fileName}`, type: 'password', required: true,
-      hint: 'The rule is in the email or app message that came with it (banks and card issuers often use part of your name, date of birth or account/card digits). It is used once to open the file and is never saved.' }],
-  {}, { okLabel: 'Open' });
-  return v ? v.pw : null;
+// Remembered statement passwords: opt-in, this phone only, never part of a backup or export.
+const PW_KEY = 'wealth-os:pw';
+const savedPasswords = () => { try { const a = JSON.parse(localStorage.getItem(PW_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
+function rememberPassword(pw) {
+  const list = [pw, ...savedPasswords().filter((x) => x !== pw)].slice(0, 8);
+  localStorage.setItem(PW_KEY, JSON.stringify(list));
+}
+
+const PW_FIELDS = [
+  { key: 'pw', label: 'Password (if you know it)', type: 'text', wide: true, hint: 'Type it exactly as the bank gave it. Not sure? Leave this empty and fill in what you know below; the usual formats are tried for you.' },
+  { key: 'dob', label: 'Date of birth', placeholder: 'DDMMYYYY' },
+  { key: 'mobile', label: 'Registered mobile', placeholder: 'last 5 or all digits' },
+  { key: 'account', label: 'Account no. or Customer ID', placeholder: 'digits' },
+  { key: 'name', label: 'Your name', placeholder: 'as on the account' },
+  { key: 'cardLast4', label: 'Card last 4 digits', placeholder: 'only for card bills' },
+  { key: 'remember', label: 'Remember the password that works, on this phone only', type: 'checkbox', default: true },
+];
+const pwRulesHtml = `<details class="small"><summary>What is the password for my statement?</summary><ul>${PASSWORD_RULES.map(([k, v]) => `<li><b>${k}.</b> ${v}</li>`).join('')}</ul>
+  <p class="muted">These rules come from third-party guides and differ by how the file was delivered. The message in the app or e-mail that came with the file is the authority. The details you type here are used once to try the formats and are not saved.</p></details>`;
+
+/** Ask for the password / the facts to derive it. Returns {pw, facts, remember} or null if cancelled. */
+async function askPassword(fileName, note, values = {}) {
+  const v = await openForm(note || 'This statement is password-protected', PW_FIELDS, values, { okLabel: 'Open', extraHtml: `<div class="small muted" style="margin-top:8px">${esc(fileName)}</div>${pwRulesHtml}` });
+  if (!v) return null;
+  const { pw, remember, ...facts } = v;
+  return { pw, facts, remember, values: v };
 }
 
 async function handlePdf(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const [pdfjs, { openPdf, casFromPages }] = await Promise.all([loadPdfJs(), import('./caspdf.js')]);
-  let password, wrong = false;
-  for (;;) {
-    let opened;
-    try {
-      toast('Reading statement…');
-      opened = await openPdf(pdfjs, bytes.slice(), password); // PDF.js takes ownership of the buffer it gets
-    } catch (e) {
-      if (e.code === 'PASSWORD_NEEDED' || e.code === 'PASSWORD_WRONG') {
-        password = await askPassword(file.name, wrong || e.code === 'PASSWORD_WRONG');
-        wrong = true;
-        if (password == null) return;
-        continue;
-      }
-      throw e;
+  const tryOpen = async (password) => {
+    try { return await openPdf(pdfjs, bytes.slice(), password); } // PDF.js takes ownership of the buffer it gets
+    catch (e) { if (e.code === 'PASSWORD_NEEDED' || e.code === 'PASSWORD_WRONG') return null; throw e; }
+  };
+  toast('Reading statement…');
+  let opened = await tryOpen(undefined);
+  const tried = new Set();
+  for (const pw of savedPasswords()) { if (opened) break; tried.add(pw); opened = await tryOpen(pw); }
+  let values = {}, note = '';
+  while (!opened) {
+    const ans = await askPassword(file.name, note, values);
+    if (!ans) return;
+    values = { ...ans.values, pw: '' };
+    const list = [ans.pw, ...candidatePasswords(ans.facts)].filter((x, i, a) => x && a.indexOf(x) === i && !tried.has(x));
+    toast(list.length > 1 ? `Trying ${list.length} password formats…` : 'Opening…');
+    for (const pw of list) {
+      tried.add(pw);
+      opened = await tryOpen(pw);
+      if (opened) { if (ans.remember) rememberPassword(pw); break; }
     }
-    const parsed = St.parseStatementPages(opened.pages);
-    if (parsed.kind !== 'cas') return openStatement(file.name, parsed);
-    const json = casFromPages(opened.pages, opened.sample);
-    stmt = null;
-    pending = { fileName: file.name, kind: 'holdings', parsed: I.parseCasparser(json) };
-    pending.source = pending.parsed.source;
-    recomputePending();
-    render();
-    $('#import-preview')?.scrollIntoView({ behavior: 'smooth' });
-    lookUpSchemeCodes(pending);
-    return;
+    if (!opened) note = ans.pw && list.length === 1 ? 'That password did not work' : 'None of the usual formats worked. Check the details or type the password';
   }
+  const parsed = St.parseStatementPages(opened.pages);
+  if (parsed.kind !== 'cas') return openStatement(file.name, parsed);
+  const json = casFromPages(opened.pages, opened.sample);
+  stmt = null;
+  pending = { fileName: file.name, kind: 'holdings', parsed: I.parseCasparser(json) };
+  pending.source = pending.parsed.source;
+  recomputePending();
+  render();
+  $('#import-preview')?.scrollIntoView({ behavior: 'smooth' });
+  lookUpSchemeCodes(pending);
 }
 
 /** AMFI codes turn on live NAV refresh. The statement has ISINs; mfapi.in maps them (best effort, needs internet). */
@@ -1344,7 +1373,7 @@ const SAVE_SETUP = {
 const actions = {
   'toggle-nav': () => $('#nav').classList.toggle('open'),
   'load-demo': () => { if (state.holdings.length && !confirm('Replace your current data with demo data?')) return; state = Store.demoState(); persist(); render(); toast('Demo data loaded. Erase it from Settings when you are ready.'); },
-  reset: () => { if (!confirm('Erase all Wealth OS data in this browser? Export a backup first if you need it.')) return; state = Store.emptyState(); Store.save(state); render(); },
+  reset: () => { if (!confirm('Erase all Wealth OS data in this browser? Export a backup first if you need it.')) return; state = Store.emptyState(); Store.save(state); localStorage.removeItem(PW_KEY); render(); },
   'export-json': () => Store.download(Store.exportJson(state), `wealth-os-backup-${todayIso()}.json`),
   'export-ics': () => { if (!state.sips.length && !state.cards.length) return toast('Add SIPs or cards first.'); Store.download(Store.buildIcs(state), 'wealth-os-reminders.ics'); toast('Calendar file downloaded — import it into your calendar app.'); },
   'enable-notify': async () => {
@@ -1457,6 +1486,7 @@ const actions = {
     persist(); render(); scrollTo(0, 0);
     toast(`Saved ${n} balance${n === 1 ? '' : 's'}. Net worth: ${short(summary(state).netWorth)}.`);
   },
+  'pw-forget': () => { localStorage.removeItem(PW_KEY); render(); toast('Remembered passwords removed.'); },
   'stmt-save': () => saveStatement(),
   'stmt-cancel': () => { stmt = null; render(); },
   'stmt-copy': async () => { const t = $('#stmt-sample')?.textContent || ''; try { await navigator.clipboard.writeText(t); toast('Copied.'); } catch { const r = document.createRange(); r.selectNodeContents($('#stmt-sample')); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Selected. Press copy.'); } },

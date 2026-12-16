@@ -166,4 +166,4 @@ def odd_bank(c):
         if inn: cells.append((500, inn, 'r'))
         if bal: cells.append((565, bal, 'r'))
         row(c, y, cells); y -= 15
-pdf('odd-bank-statement.pdf', odd_bank)
+pdf('odd-bank-statement.pdf', odd_bank, password='43210150890')  # SBI e-mail rule: mobile last 5 + DOB DDMMYY (mobile ...43210, DOB 15-08-1990)
