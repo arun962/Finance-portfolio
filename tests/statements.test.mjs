@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import * as pdfjs from '../vendor/pdfjs/pdf.min.mjs';
+import { openPdf } from '../js/caspdf.js';
+import { parseStatementPages, parseStatementRows, categorize } from '../js/statements.js';
+import { parseCsv } from '../js/importers.js';
+
+pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+const fx = (n) => new URL(`./fixtures/statements/${n}`, import.meta.url);
+async function read(name, pw) {
+  const w = console.warn, l = console.log; console.warn = console.log = () => {};
+  try {
+    const { pages } = await openPdf(pdfjs, new Uint8Array(fs.readFileSync(fx(name))), pw);
+    return parseStatementPages(pages);
+  } finally { console.warn = w; console.log = l; }
+}
+
+test('YONO bank statement PDF (password)', async () => {
+  await assert.rejects(read('sbi-yono-statement.pdf'), (e) => e.code === 'PASSWORD_NEEDED');
+  const r = await read('sbi-yono-statement.pdf', 'TEST1234');
+  assert.equal(r.kind, 'bank');
+  assert.equal(r.current.value, 165062);
+  assert.equal(r.bank, 'SBI'); assert.equal(r.last4, '1234');
+  const nov = r.months['2026-11'];
+  assert.equal(nov.credits, 95000); assert.equal(nov.debits, 36640); assert.equal(nov.end, 83360);
+  assert.deepEqual(nov.cats, { 'Food & dining': 640, Investments: 15000, 'Card payments': 18000, 'Cash withdrawals': 3000 });
+  assert.ok(!/\d{1,2} Nov 2026/.test(r.txns[0].desc), 'value date kept out of the description');
+});
+
+test('Canara ai1 statement (newest first, two-line header)', async () => {
+  const r = await read('canara-ai1-statement.pdf');
+  assert.equal(r.kind, 'bank');
+  assert.equal(r.current.value, 40550);
+  assert.deepEqual(r.txns.map((t) => t.amount), [42000, -2000, 1000, -450], 'branch code is not an amount');
+  assert.equal(r.months['2026-11'].end, 40000);
+});
+
+test('SBI Card bill', async () => {
+  const r = await read('sbi-card-bill.pdf', '12345678');
+  assert.equal(r.kind, 'card');
+  assert.equal(r.summary.bill, 24310); assert.equal(r.summary.minDue, 1220);
+  assert.equal(r.summary.dueDate, '2027-01-01'); assert.equal(r.summary.statementDate, '2026-12-12');
+  assert.equal(r.summary.limit, 200000); assert.equal(r.last4, '5678');
+  assert.equal(r.summary.spend, 6499 + 860 + 3200 + 649 + 13102); assert.equal(r.summary.paid, 18000);
+});
+
+test('EPF passbook', async () => {
+  const r = await read('epf-passbook.pdf');
+  assert.equal(r.kind, 'epf');
+  assert.equal(r.summary.balance, 361650);
+  assert.equal(Object.keys(r.months).length, 7);
+});
+
+test('NPS statement', async () => {
+  const r = await read('nps-statement.pdf');
+  assert.equal(r.kind, 'nps');
+  assert.equal(r.summary.value, 231456.78); assert.equal(r.summary.contributions, 185000);
+  assert.equal(r.summary.date, '2026-12-09');
+  assert.deepEqual(Object.values(r.months).map((m) => m.added), [5000, 5000, 5000]);
+});
+
+test('SBI Life policy statement', async () => {
+  const r = await read('sbi-life-statement.pdf');
+  assert.equal(r.kind, 'insurance');
+  assert.equal(r.summary.fundValue, 218450.25); assert.equal(r.summary.sumAssured, 1000000);
+  assert.equal(r.summary.nextDue, '2026-12-28'); assert.equal(r.insurer, 'SBI Life');
+  assert.deepEqual(r.premiums.map((p) => p.amount), [50000, 50000]);
+});
+
+test('YONO Excel export (tab-separated .xls)', () => {
+  const rows = parseCsv(fs.readFileSync(fx('sbi-yono-statement.xls'), 'utf8'));
+  const r = parseStatementRows(rows, 'sbi-yono-statement.xls');
+  assert.equal(r.kind, 'bank');
+  assert.ok(r.txns.length >= 3);
+});
+
+test('categories', () => {
+  assert.equal(categorize('UPI/SWIGGY/xyz'), 'Food & dining');
+  assert.equal(categorize('NEFT SALARY ACME', true), 'Income');
+});

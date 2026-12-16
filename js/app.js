@@ -4,6 +4,8 @@ import { ASSET_CLASSES, HOLDING_TYPES, uid } from './store.js';
 import { LESSONS, lessonForToday } from './lessons.js';
 import * as I from './importers.js';
 import * as T from './tasks.js';
+import * as L from './ledger.js';
+import * as St from './statements.js';
 import { summary, holdingValue, holdingXirr, goalStatus, upcoming, insights } from './insights.js';
 
 let state = Store.load();
@@ -41,6 +43,7 @@ const STATUS_LABEL = { critical: 'Act now', serious: 'Important', warning: 'Watc
 // Keys starting with _ are transient UI state (calculator inputs, filters) and are never saved.
 function persist() {
   snapshotHistory();
+  if (state.holdings.length || state.cards.length || state.liabilities.length) L.snapshotMonth(state, todayIso());
   Store.save(Object.fromEntries(Object.entries(state).filter(([k]) => !k.startsWith('_'))));
 }
 function snapshotHistory() {
@@ -128,8 +131,8 @@ function stackBar(values, total) {
     .join('')}</div>`;
 }
 
-function lineChart(points, { height = 200 } = {}) {
-  if (points.length < 2) return '<div class="empty">The net-worth trend appears after a few days of use (one snapshot per day).</div>';
+function lineChart(points, { height = 200, empty = 'The net-worth trend appears after a few days of use (one snapshot per day).' } = {}) {
+  if (points.length < 2) return `<div class="empty">${empty}</div>`;
   const W = 640, H = height, L = 64, R = 12, T = 10, B = 26;
   const xs = points.map((p) => F.parseDate(p.date).getTime());
   const ys = points.map((p) => p.netWorth);
@@ -350,9 +353,9 @@ const ordinal = (n) => `${n}${[11, 12, 13].includes(n % 100) ? 'th' : ({ 1: 'st'
 // ---------- guided setup ----------
 const IMPORT_HELP = {
   'import-cas': {
-    title: 'Get your mutual-fund statement',
-    steps: ['Open <b>camsonline.com</b> on this phone → Investors → Statements → <b>CAS – CAMS+KFintech</b>.', 'Choose <b>Detailed</b>, period from your first investment until today, set a password, submit.', 'Open the email (it comes in a few minutes) and <b>download the PDF</b>.', 'Come back here and tap the button below.'],
-    button: 'Pick the statement PDF', note: 'One statement covers every fund in every AMC, including funds bought on Groww.',
+    title: 'Get your mutual-fund holdings',
+    steps: ['Open the <b>Groww</b> app → profile → <b>Reports</b> → <b>Mutual funds</b> → download the <b>holdings statement</b> (.xlsx).', 'Come back here and tap the button below.', 'Funds held outside Groww (for example bought on the SBI MF site)? Add them from <b>Investments → + Add</b>, or later pick a CAMS/KFintech statement PDF if you ever get one; both work.'],
+    button: 'Pick the holdings file', note: 'Re-importing next month updates the same funds instead of adding them twice.',
   },
   'import-broker': {
     title: 'Get your stock holdings report',
@@ -424,32 +427,259 @@ pages.setup = () => {
 };
 
 // ---------- monthly update ----------
+// ---------- statements from your apps (bank, card, EPF, NPS, insurance), read on the device ----------
+const APP_SOURCES = [
+  { id: 'yono', icon: '🏦', name: 'SBI savings (YONO)', log: 'bank:SBI', steps: ['Open <b>YONO SBI</b> → <b>Accounts</b> → tap your savings account.', 'Tap <b>Account statement</b> (or "Download statement"), choose <b>last month</b> or a date range.', 'Download as <b>PDF</b> (Excel also works). If it asks for a password, the rule is in the app or email message.', 'Come back and tap <b>Pick a statement</b>.'] },
+  { id: 'canara', icon: '🏦', name: 'Canara Bank (ai1)', log: 'bank:Canara Bank', steps: ['Open <b>Canara ai1</b> → <b>Accounts</b> → your account → <b>Statement</b>.', 'Choose the period (last month) and <b>Download</b> the PDF.', 'Come back and tap <b>Pick a statement</b>.'] },
+  { id: 'card', icon: '💳', name: 'SBI credit card bills', log: 'card:', steps: ['Open the <b>SBI Card</b> app → <b>Statements</b> → pick the month → <b>Download</b>. The same PDF also arrives by email each month.', 'It is password-protected; the password rule is printed in the statement email.', 'Pick it here. Do this for each card; the bill, due date and spends by category are read.'] },
+  { id: 'epf', icon: '🏢', name: 'EPF passbook', log: 'epf:', steps: ['Open <b>UMANG</b> → EPFO → <b>View Passbook</b> → your member ID → <b>Download</b>. Or sign in at <b>passbook.epfindia.gov.in</b> and download the passbook PDF.', 'Pick it here. Every month\'s contribution is recorded separately.'] },
+  { id: 'nps', icon: '🧓', name: 'NPS (Protean)', log: 'nps:', steps: ['Open the <b>NPS by Protean</b> app → <b>Transaction statement</b>, choose the period, download (or email) the PDF.', 'Pick it here. Value and each month\'s contribution are read.'] },
+  { id: 'sbilife', icon: '🛡️', name: 'SBI Life (Smart Care)', log: 'insurance:SBI Life', steps: ['Open <b>SBI Life Smart Care</b> → your policy → <b>Unit statement</b> (for ULIPs) or <b>Premium paid certificate</b> → download the PDF.', 'Pick it here. Fund value, next due date and premiums are read.'] },
+  { id: 'lic', icon: '🛡️', name: 'LIC (LIC Digital)', log: 'insurance:LIC', steps: ['Open <b>LIC Digital</b> → your policy → <b>Premium paid statement</b> or <b>Policy status</b> → download the PDF.', 'Pick it here. Premiums, due date and sum assured are read.'] },
+  { id: 'groww', icon: '📈', name: 'Groww stocks & mutual funds', log: 'groww', steps: ['Open <b>Groww</b> → profile → <b>Reports</b>.', 'Download the <b>Stocks holdings</b> and the <b>Mutual funds holdings</b> statements (.xlsx).', 'Pick each here. Holdings are updated, not added twice.'] },
+];
+
+let stmt = null; // {fileName, parsed, target}
+const STMT_TYPES = { bank: ['cash'], epf: ['epf'], nps: ['nps'], insurance: ['insurance'] };
+const stmtLogKey = (p) => `${p.kind}:${p.bank || p.issuer || p.insurer || ''}`;
+
+function stmtTargets(p) {
+  if (p.kind === 'card') return state.cards.map((c) => ({ key: `c:${c.id}`, name: c.name, match: !!p.last4 && c.last4 === p.last4 }));
+  const hs = state.holdings.filter((h) => (STMT_TYPES[p.kind] || []).includes(h.type));
+  const out = hs.map((h) => ({ key: `h:${h.id}`, name: h.name,
+    match: (!!p.last4 && h.last4 === p.last4) || (!!p.policyNo && h.policyNo === p.policyNo) || (!!p.pran && h.pran === p.pran) || (!!p.memberId && h.memberId === p.memberId) }));
+  if (p.kind === 'nps' && hs.length > 1) out.unshift({ key: 'nps:all', name: `All NPS parts together (${hs.length}), split as today`, match: !out.some((o) => o.match) });
+  return out;
+}
+function defaultTarget(p) {
+  const t = stmtTargets(p);
+  const m = t.find((x) => x.match);
+  if (m) return m.key;
+  if (t.length === 1 && !(p.kind === 'bank' && p.last4 && state.holdings.find((h) => h.id === t[0].key.slice(2))?.last4)) return t[0].key;
+  if (p.kind === 'card' && t.length) return t.find((x) => !state.cards.find((c) => `c:${c.id}` === x.key)?.last4)?.key || 'new';
+  return t.length && p.kind !== 'bank' && p.kind !== 'card' ? t[0].key : 'new';
+}
+function newAccountName(p) {
+  if (p.kind === 'bank') return `${p.bank || 'Bank'} savings${p.last4 ? ` ••${p.last4}` : ''}`;
+  if (p.kind === 'card') return `${p.issuer || 'Credit card'}${p.last4 ? ` ••${p.last4}` : ''}`;
+  if (p.kind === 'epf') return 'EPF';
+  if (p.kind === 'nps') return 'NPS Tier I';
+  return `${p.insurer || 'Insurance'} policy${p.policyNo ? ` ${p.policyNo}` : ''}`;
+}
+
+function openStatement(fileName, parsed) {
+  if (parsed.kind === 'unknown') return alert(`${fileName}: this doesn't look like a bank statement, card bill, EPF passbook, NPS statement or policy document. If it is one, send the header row (without personal details) so the reader can learn it.`);
+  stmt = { fileName, parsed, target: defaultTarget(parsed) };
+  pending = null;
+  if (location.hash !== '#update') location.hash = '#update'; else render();
+  setTimeout(() => $('#stmt-preview')?.scrollIntoView({ behavior: 'smooth' }), 50);
+}
+
+function stmtSummaryHtml(p) {
+  const s = p.summary || {};
+  const li = (k, v) => (v == null || v === '' ? '' : `<li><div class="grow">${k}</div><b>${v}</b></li>`);
+  if (p.kind === 'bank') return li('Bank', esc(p.bank || '—')) + li('Account ending', esc(p.last4 || '—')) + li('Transactions', p.txns.length) + li('Closing balance', p.current ? `${money(p.current.value, 2)} <small class="muted">on ${fmtDate(p.current.date)}</small>` : null);
+  if (p.kind === 'card') return li('Card ending', esc(p.last4 || '—')) + li('Total due', money(s.bill, 2)) + li('Minimum due', money(s.minDue, 2)) + li('Pay by', s.dueDate ? fmtDate(s.dueDate) : null) + li('Spent this bill', money(s.spend)) + li('Credit limit', s.limit ? money(s.limit) : null);
+  if (p.kind === 'epf') return li('Balance', money(s.balance)) + li('Your share', money(s.employee)) + li("Employer's share", money(s.employer)) + li('Months', Object.keys(p.months).length);
+  if (p.kind === 'nps') return li('PRAN', p.pran ? `••${esc(p.pran.slice(-4))}` : null) + li('Value', s.value != null ? `${money(s.value, 2)} <small class="muted">${s.date ? `on ${fmtDate(s.date)}` : ''}</small>` : null) + li('Total contributed', s.contributions != null ? money(s.contributions) : null);
+  return li('Insurer', esc(p.insurer || '—')) + li('Policy', esc(p.policyNo || '—')) + li('Fund value', s.fundValue != null ? money(s.fundValue, 2) : null) + li('Next premium due', s.nextDue ? fmtDate(s.nextDue) : null) + li('Sum assured', s.sumAssured ? money(s.sumAssured) : null) + li('Premiums in this document', p.premiums?.length ? money(p.premiums.reduce((a, x) => a + x.amount, 0)) : null);
+}
+function stmtMonthsHtml(p) {
+  const ms = Object.keys(p.months || {}).sort();
+  if (!ms.length) return '';
+  const cell = (m) => {
+    const x = p.months[m];
+    if (p.kind === 'bank') return `in ${money(x.credits)} · out ${money(x.debits)}${x.end != null ? ` · closing <b>${money(x.end)}</b>` : ''}`;
+    if (p.kind === 'card') return `bill <b>${money(x.bill)}</b> · spent ${money(x.spend)}`;
+    return `${x.added ? `put in <b>${money(x.added)}</b>` : ''}${x.added && x.end != null ? ' · ' : ''}${x.end != null ? `value ${money(x.end)}` : ''}` || '—';
+  };
+  const have = (m) => (stmt.target && stmt.target !== 'new' && L.ensureLedger(state).months[m]?.[stmt.target]?.src === 'statement');
+  return `<h3>Month by month</h3><ul class="list">${ms.map((m) => `<li><div class="grow"><b>${L.monthLabel(m)}</b>${have(m) ? ' <small class="muted">· replaces the one saved before</small>' : ''}</div><div class="r small">${cell(m)}</div></li>`).join('')}</ul>`;
+}
+function stmtPreviewHtml() {
+  const p = stmt.parsed;
+  const targets = stmtTargets(p);
+  return `<div class="card" id="stmt-preview"><h2>${esc(St.KIND_LABEL[p.kind] || 'Statement')}</h2>
+    <div class="muted small">${esc(stmt.fileName)} · read on this phone, nothing uploaded</div>
+    ${(p.warnings || []).map((w) => `<div class="callout warn small">${esc(w)}</div>`).join('')}
+    <ul class="list facts">${stmtSummaryHtml(p)}</ul>
+    ${stmtMonthsHtml(p)}
+    <label class="field"><span>Save to</span><select data-stmttarget>
+      ${targets.map((t) => `<option value="${t.key}" ${stmt.target === t.key ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+      <option value="new" ${stmt.target === 'new' ? 'selected' : ''}>New account: ${esc(newAccountName(p))}</option></select>
+      <div class="hint">Each month is kept separately. Saving a month again replaces it; nothing is added up twice.</div></label>
+    <div class="sticky-actions"><button class="btn" data-action="stmt-cancel">Cancel</button> <button class="btn primary big" data-action="stmt-save">Save</button></div></div>`;
+}
+
+function createAccountFor(p) {
+  const s = p.summary || {};
+  const base = { id: uid(), units: 0, price: 0, txns: [], updatedAt: '', startDate: '' };
+  if (p.kind === 'card') {
+    const c = { id: uid(), name: newAccountName(p), bank: p.issuer || 'Card', last4: p.last4 || '', limit: s.limit || 0, outstanding: 0, statementDay: 1, dueDays: 20,
+      rewards: /sbi/i.test(p.issuer || '') ? 'online:2.5, other:1' : 'other:1', feeWaiverSpend: 0, spendYTD: 0, revolving: false };
+    state.cards.push(c); return `c:${c.id}`;
+  }
+  let h;
+  if (p.kind === 'bank') h = { ...base, name: newAccountName(p), type: 'cash', assetClass: 'cash', account: p.bank || '', last4: p.last4 || '', value: 0, invested: 0 };
+  else if (p.kind === 'epf') h = { ...base, name: 'EPF', type: 'epf', assetClass: 'debt', account: 'EPFO', memberId: p.memberId || '', value: 0, invested: (s.employee || 0) + (s.employer || 0) };
+  else if (p.kind === 'nps') h = { ...base, name: 'NPS Tier I', type: 'nps', assetClass: 'equity', account: 'NPS', pran: p.pran || '', value: 0, invested: s.contributions || 0 };
+  else h = { ...base, name: newAccountName(p), type: 'insurance', assetClass: s.fundValue != null ? 'equity' : 'debt', account: p.insurer || '', policyNo: p.policyNo || '', policyKind: s.fundValue != null ? 'ulip' : 'endowment',
+    value: 0, invested: (p.premiums || []).reduce((a, x) => a + x.amount, 0), premium: s.premium || 0, premiumFreq: 12, premiumDue: '', sumAssured: s.sumAssured || 0 };
+  state.holdings.push(h); return `h:${h.id}`;
+}
+
+/** Apply the statement's latest figures to the account itself (only if they are newer than what it has). */
+function updateAccountFrom(key, p, share = 1) {
+  const s = p.summary || {};
+  const cur = p.current;
+  const newer = (obj) => !obj.updatedAt || !cur?.date || cur.date >= obj.updatedAt;
+  if (key.startsWith('c:')) {
+    const c = state.cards.find((x) => `c:${x.id}` === key);
+    if (!c) return;
+    if (p.last4 && !c.last4) c.last4 = p.last4;
+    if (s.limit) c.limit = s.limit;
+    if (s.statementDate) {
+      c.statementDay = +s.statementDate.slice(8, 10);
+      if (s.dueDate) c.dueDays = Math.max(1, F.daysBetween(s.statementDate, s.dueDate));
+    }
+    if (s.bill != null && newer(c)) { c.outstanding = Math.max(0, s.bill); c.updatedAt = s.statementDate || todayIso(); c.lastBill = { bill: s.bill, minDue: s.minDue, dueDate: s.dueDate, date: s.statementDate }; }
+    return;
+  }
+  const h = state.holdings.find((x) => `h:${x.id}` === key);
+  if (!h) return;
+  if (p.last4 && !h.last4) h.last4 = p.last4;
+  if (p.pran && !h.pran) h.pran = p.pran;
+  if (p.policyNo && !h.policyNo) h.policyNo = p.policyNo;
+  if (p.memberId && !h.memberId) h.memberId = p.memberId;
+  if (cur && newer(h)) { h.value = Math.round(cur.value * share * 100) / 100; h.units = 0; h.updatedAt = cur.date || todayIso(); }
+  if (p.kind === 'nps' && s.contributions) h.invested = Math.round(s.contributions * share);
+  if (p.kind === 'epf' && s.employee != null) h.invested = Math.max(+h.invested || 0, 0) || (s.employee + s.employer);
+  if (p.kind === 'insurance') {
+    if (s.nextDue && (!h.premiumDue || s.nextDue > h.premiumDue)) h.premiumDue = s.nextDue;
+    if (s.sumAssured) h.sumAssured = s.sumAssured;
+    if (s.premium && !+h.premium) h.premium = s.premium;
+  }
+}
+
+const scaleMonths = (months, k) => Object.fromEntries(Object.entries(months).map(([m, x]) => [m, Object.fromEntries(Object.entries(x).map(([f, v]) => [f, typeof v === 'number' ? Math.round(v * k * 100) / 100 : v]))]));
+
+function saveStatement() {
+  const p = stmt.parsed;
+  let key = stmt.target;
+  if (key === 'new') key = createAccountFor(p);
+  let months;
+  if (key === 'nps:all') {
+    const hs = state.holdings.filter((h) => h.type === 'nps');
+    const tot = hs.reduce((a, h) => a + holdingValue(h), 0) || hs.length;
+    for (const h of hs) {
+      const k = tot === hs.length ? 1 / hs.length : holdingValue(h) / tot;
+      months = L.applyStatement(state, `h:${h.id}`, { ...p, months: scaleMonths(p.months, k) });
+      updateAccountFrom(`h:${h.id}`, p, k);
+    }
+  } else {
+    months = L.applyStatement(state, key, p);
+    updateAccountFrom(key, p);
+  }
+  (state.settings.lastStatement ||= {})[stmtLogKey(p)] = todayIso();
+  const n = months?.length || 0;
+  stmt = null;
+  persist(); render(); scrollTo(0, 0);
+  toast(`Saved ${n} month${n === 1 ? '' : 's'}. See them on the Monthly page.`);
+}
+
+async function readXlsLike(file) {
+  const buf = await file.arrayBuffer();
+  const head = new Uint8Array(buf.slice(0, 8));
+  if (head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0) {
+    throw new Error('This is an old binary Excel (.xls) file. Download the PDF from the app instead, or open the file in Google Sheets and download it as .xlsx.');
+  }
+  const text = new TextDecoder().decode(buf);
+  return /^\s*</.test(text) ? St.rowsFromHtml(text) : I.parseCsv(text);
+}
+
+// ---------- update ----------
 pages.update = () => {
-  const ages = T.statementAges(state, today());
-  const items = T.manualItems(state, today());
+  // accounts a statement keeps current don't need typing; they sit folded away in case of a correction
+  const led = L.ensureLedger(state).months;
+  const fed = (m) => Object.values(led).some((r) => r[`${m.kind === 'holding' ? 'h' : m.kind === 'card' ? 'c' : 'l'}:${m.id}`]?.src === 'statement');
+  const all = T.manualItems(state, today());
+  const items = all.filter((m) => !fed(m));
+  const fromStmt = all.filter(fed);
   const ago = agoWords;
+  const log = state.settings.lastStatement || {};
+  const lastFor = (src) => {
+    if (src.log === 'groww') return T.statementAges(state, today()).broker;
+    return Object.entries(log).filter(([k]) => k.startsWith(src.log)).map(([, d]) => d).sort().pop() || null;
+  };
   const fundsAuto = state.holdings.filter((h) => h.schemeCode).length;
-  const stmt = (label, last, help) => `<li><div class="grow"><b>${label}</b><div class="muted small">Last updated ${ago(last)}</div>
-      <details class="small"><summary>How to get the file</summary><ol>${IMPORT_HELP[help].steps.map((s) => `<li>${s}</li>`).join('')}</ol></details></div>
-      <label class="btn small ${last && F.daysBetween(last, todayIso()) <= 35 ? '' : 'primary'}">Pick file<input type="file" accept=".pdf,.xlsx,.xls,.csv,.json,application/pdf" data-importfile hidden></label></li>`;
   return `
-  <div class="page-head"><div><h1>Monthly update</h1><div class="muted">About 2 minutes, once a month.${fundsAuto ? ` Prices for ${fundsAuto} fund${fundsAuto > 1 ? 's' : ''} update by themselves.` : ''}</div></div></div>
-  ${pending ? previewHtml() : ''}
-  <div class="card"><h2>1. Statements</h2><ul class="list">
-    ${stmt('Mutual funds (CAMS statement PDF)', ages.mf, 'import-cas')}
-    ${stmt('Stocks (Groww holdings report)', ages.broker, 'import-broker')}
-  </ul></div>
-  <div class="card"><h2>2. Balances</h2>
-    ${items.length ? `<p class="small muted">Type today's figure for each. Leave a box as it is if it hasn't changed.</p>
+  <div class="page-head"><div><h1>Monthly update</h1><div class="muted">Once a month: download from your apps, pick the files here.${fundsAuto ? ` Prices for ${fundsAuto} fund${fundsAuto > 1 ? 's' : ''} update by themselves.` : ''}</div></div></div>
+  ${stmt ? stmtPreviewHtml() : ''}${pending ? previewHtml() : ''}
+  <div class="card"><h2>1. Statements</h2>
+    <label class="btn primary big block">Pick a statement<input type="file" accept=".pdf,.xlsx,.xls,.csv,.json,application/pdf" data-importfile hidden></label>
+    <p class="small muted">Bank statements, card bills, EPF passbook, NPS, SBI Life / LIC documents and Groww reports are recognised by themselves. Read on this phone; nothing is uploaded.</p>
+    <ul class="list sources">${APP_SOURCES.map((src) => { const last = lastFor(src); const due = !last || F.daysBetween(last, todayIso()) > 35; return `<li><details><summary><span class="ico" aria-hidden="true">${src.icon}</span><span class="grow"><b>${src.name}</b><small class="muted">${last ? `last added ${ago(last)}` : 'not added yet'}</small></span>${due ? '<span class="pill">due</span>' : '<span class="pill ok">done</span>'}</summary><ol class="small">${src.steps.map((s) => `<li>${s}</li>`).join('')}</ol></details></li>`; }).join('')}</ul>
+  </div>
+  <div class="card"><h2>2. Anything without a statement</h2>
+    ${items.length ? `<p class="small muted">Type today's figure. Leave a box as it is if it hasn't changed.</p>
     <div class="upd-list">${items.map((m) => `<label class="field upd ${m.stale ? 'stale' : ''}"><span><b>${esc(m.name)}</b> <small class="muted">· ${m.last ? `updated ${ago(m.last)}` : 'not updated yet'}</small></span>
       <input type="number" inputmode="decimal" step="any" data-upd="${m.kind}:${m.id}" value="${Math.round(m.value * 100) / 100}">${m.where ? `<div class="hint">${esc(m.where)}</div>` : ''}</label>`).join('')}</div>
     <div class="sticky-actions"><button class="btn primary big" data-action="update-save">Save balances</button></div>`
-    : '<div class="muted small">Nothing to type in by hand. EPF, NPS, deposits, savings, policies and cards you add show up here.</div>'}</div>`;
+    : '<div class="muted small">Nothing to type in by hand.</div>'}
+    ${fromStmt.length ? `<details class="small"><summary>${fromStmt.length} kept current by statements</summary><p class="muted">${fromStmt.map((m) => `${esc(m.name.replace(/ — .*/, ''))} (${money(m.value)})`).join(', ')}. To correct one, edit it under Investments or Credit cards.</p></details>` : ''}</div>
+  <a class="btn block" href="#monthly">See this month's summary →</a>`;
+};
+
+// ---------- monthly ----------
+function barList(entries, total) {
+  const max = Math.max(...entries.map(([, v]) => v), 1);
+  return `<ul class="bars">${entries.map(([k, v]) => `<li><div class="bar-head"><span>${esc(k)}</span><b>${money(v)}</b></div><div class="meter"><span style="width:${(v / max) * 100}%"></span></div><small class="muted">${total ? pct((v / total) * 100, 0) : ''}</small></li>`).join('')}</ul>`;
+}
+pages.monthly = () => {
+  const now = todayIso();
+  const months = L.ledgerMonths(state, now);
+  const m = months.includes(state._month) ? state._month : months[months.length - 1];
+  const v = L.monthView(state, m);
+  const idx = months.indexOf(m);
+  const series = L.netWorthByMonth(state, now);
+  const firstFull = series.findIndex((x) => x.complete);
+  const trend = firstFull < 0 ? [] : series.slice(firstFull);
+  const hasBank = v.moneyIn > 0 || v.spending > 0;
+  const signed = (n) => (n == null ? '—' : `${n > 0 ? '+' : ''}${money(n)}`);
+  const rows = v.rows.filter((r) => r.end != null);
+  const srcLabel = { statement: 'from statement', snapshot: 'from your update', carried: 'no update this month' };
+  return `
+  <div class="page-head"><div><h1>Month by month</h1><div class="muted">Each month on its own, from the statements and balances you add.</div></div></div>
+  <div class="month-nav">
+    <button class="btn" data-action="month-step" data-dir="-1" ${idx <= 0 ? 'disabled' : ''} aria-label="Previous month">‹</button>
+    <select data-month aria-label="Month">${months.slice().reverse().map((x) => `<option value="${x}" ${x === m ? 'selected' : ''}>${L.monthLabel(x, true)}</option>`).join('')}</select>
+    <button class="btn" data-action="month-step" data-dir="1" ${idx >= months.length - 1 ? 'disabled' : ''} aria-label="Next month">›</button>
+  </div>
+  <div class="card hero">
+    <div class="label">Net worth at the end of ${L.monthLabel(m, true)}${m === now.slice(0, 7) ? ' (so far)' : ''}</div>
+    <div class="value">${v.netWorth == null ? '—' : money(v.netWorth)}</div>
+    ${v.change != null ? `<div class="hero-row"><div><small>Change</small><b class="${signCls(v.change)}">${signed(v.change)}</b></div><div><small>You put in</small><b>${money(v.putInLike)}</b></div><div><small>Growth ${infoTip('The change in net worth that is not money you put in: market moves, interest, and savings left in the bank after spending.')}</small><b class="${signCls(v.growth)}">${signed(v.growth)}</b></div></div>`
+    : '<div class="muted small">Add the previous month too to see what changed.</div>'}
+    ${v.newlyTracked ? `<div class="muted small">${money(Math.abs(v.newlyTracked))} is in accounts first added this month, so it is not counted as change.</div>` : ''}
+  </div>
+  <div class="grid kpis">
+    <div class="card kpi"><div class="label">Money in</div><div class="value">${hasBank ? money(v.moneyIn) : '—'}</div><div class="sub">salary, interest, refunds</div></div>
+    <div class="card kpi"><div class="label">Spent</div><div class="value">${hasBank ? money(v.spending) : '—'}</div><div class="sub">bank + cards, not investments</div></div>
+    <div class="card kpi"><div class="label">Saved</div><div class="value ${v.savedPct != null && v.savedPct < 0.2 ? 'neg' : ''}">${v.savedPct == null ? '—' : pct(v.savedPct * 100, 0)}</div><div class="sub">${v.invested ? `${money(v.invested)} went into investments` : 'of money in'}</div></div>
+  </div>
+  ${hasBank ? '' : `<div class="callout small">Add this month's bank statement and card bill on <a href="#update">Monthly update</a> to see money in, spending and savings.</div>`}
+  ${v.spendCats.length ? `<div class="card"><h2>Where the money went</h2>${barList(v.spendCats, v.spending)}</div>` : ''}
+  ${v.bills.length ? `<div class="card"><h2>Card bills</h2><ul class="list">${v.bills.map((b) => `<li><div class="grow"><b>${esc(b.name)}</b><div class="muted small">${b.dueDate ? `pay by ${fmtDate(b.dueDate)}` : ''}${b.minDue ? ` · minimum ${money(b.minDue)}` : ''}</div></div><div class="r"><b>${money(b.bill)}</b><div class="muted small">spent ${money(b.spend)}</div></div></li>`).join('')}</ul></div>` : ''}
+  <div class="card"><h2>Accounts</h2>${rows.length ? `<ul class="list">${rows.map((r) => `<li><div class="grow"><b>${esc(r.name)}</b><div class="muted small">${srcLabel[r.carried ? 'carried' : r.src] || ''}${r.added ? ` · put in ${money(r.added)}` : ''}${r.withdrawn ? ` · took out ${money(r.withdrawn)}` : ''}${r.growth != null && (r.added || r.growth) ? ` · growth ${signed(r.growth)}` : ''}</div></div>
+      <div class="r"><b>${r.owed && r.end ? '−' : ''}${money(r.end)}</b>${r.change != null && r.change !== 0 ? `<div class="small ${signCls(r.change)}">${signed(r.change)}</div>` : ''}</div></li>`).join('')}</ul>` : '<div class="muted small">No figures for this month yet.</div>'}</div>
+  <div class="card"><h2>Net worth, month by month</h2>${lineChart(trend.map((x) => ({ date: `${x.month}-28`, netWorth: x.netWorth })), { empty: 'The trend starts once every account has figures for two months.' })}
+    ${series.length ? `<details class="small"><summary>As a table</summary><table class="table"><thead><tr><th>Month</th><th class="r">Net worth</th></tr></thead><tbody>${series.slice().reverse().map((x) => `<tr><td>${L.monthLabel(x.month)}${x.complete ? '' : ' <small class="muted">(not every account yet)</small>'}</td><td class="r">${money(x.netWorth)}</td></tr>`).join('')}</tbody></table></details>` : ''}</div>`;
 };
 
 // ---------- more ----------
 pages.more = () => {
   const tiles = [
+    ['sips', '🔔', 'Reminders', 'SIPs, card dues, premiums, calendar'], ['monthly', '🗓️', 'Month by month', 'Spending, savings and growth per month'],
     ['planner', '🎯', 'Goals & planner', 'How much SIP each goal needs'], ['cards', '💳', 'Credit cards', 'Best card to use, due dates, rewards'],
     ['learn', '📚', 'Learn daily', '5-minute lessons with a quiz'], ['journal', '📝', 'Thoughts', 'Notes, theses, monthly reviews'],
     ['trading', '📉', 'Trading journal', 'Trades, position size, rules'], ['import', '📥', 'Import files', 'Statements, broker reports, backups'],
@@ -828,8 +1058,7 @@ function recomputePending() {
 async function handleImportFile(file) {
   const name = file.name.toLowerCase();
   try {
-    if (name.endsWith('.pdf') || file.type === 'application/pdf') return handleCasPdf(file);
-    if (name.endsWith('.xls')) return alert('Old .xls format: open it and "Save as" .xlsx or CSV, then import that.');
+    if (name.endsWith('.pdf') || file.type === 'application/pdf') return await handlePdf(file);
     if (name.endsWith('.json')) {
       const json = JSON.parse(await file.text());
       if (json.profile && json.holdings) {
@@ -839,8 +1068,10 @@ async function handleImportFile(file) {
       pending = { fileName: file.name, kind: 'holdings', parsed: I.parseCasparser(json) };
       pending.source = pending.parsed.source;
     } else {
-      const rows = name.endsWith('.xlsx') ? await I.readXlsx(await file.arrayBuffer()) : I.parseCsv(await file.text());
+      const rows = name.endsWith('.xlsx') ? await I.readXlsx(await file.arrayBuffer()) : name.endsWith('.xls') ? await readXlsLike(file) : I.parseCsv(await file.text());
       if (!rows.length) throw new Error('The file looks empty.');
+      const st = St.parseStatementRows(rows, file.name);
+      if (st && st.txns.length) return openStatement(file.name, st);
       const det = I.detectTableKind(rows);
       pending = { fileName: file.name, source: guessSource(file.name), rows, ...det };
     }
@@ -866,26 +1097,20 @@ async function loadPdfJs() {
 async function askPassword(fileName, wrong) {
   const v = await openForm(wrong ? 'Wrong password, try again' : 'Statement password', [
     { key: 'pw', label: `Password for ${fileName}`, type: 'password', required: true,
-      hint: 'CAMS/KFintech CAS: the password you set when requesting it. CDSL/NSDL: usually your PAN in capitals. It is used once to open the file and is not saved.' }],
+      hint: 'The rule is in the email or app message that came with it (banks and card issuers often use part of your name, date of birth or account/card digits). It is used once to open the file and is never saved.' }],
   {}, { okLabel: 'Open' });
   return v ? v.pw : null;
 }
 
-async function handleCasPdf(file) {
+async function handlePdf(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const [pdfjs, { readCasPdf }] = await Promise.all([loadPdfJs(), import('./caspdf.js')]);
+  const [pdfjs, { openPdf, casFromPages }] = await Promise.all([loadPdfJs(), import('./caspdf.js')]);
   let password, wrong = false;
   for (;;) {
+    let opened;
     try {
       toast('Reading statement…');
-      const json = await readCasPdf(pdfjs, bytes.slice(), password); // PDF.js takes ownership of the buffer it gets
-      pending = { fileName: file.name, kind: 'holdings', parsed: I.parseCasparser(json) };
-      pending.source = pending.parsed.source;
-      recomputePending();
-      render();
-      $('#import-preview')?.scrollIntoView({ behavior: 'smooth' });
-      lookUpSchemeCodes(pending);
-      return;
+      opened = await openPdf(pdfjs, bytes.slice(), password); // PDF.js takes ownership of the buffer it gets
     } catch (e) {
       if (e.code === 'PASSWORD_NEEDED' || e.code === 'PASSWORD_WRONG') {
         password = await askPassword(file.name, wrong || e.code === 'PASSWORD_WRONG');
@@ -895,6 +1120,17 @@ async function handleCasPdf(file) {
       }
       throw e;
     }
+    const parsed = St.parseStatementPages(opened.pages);
+    if (parsed.kind !== 'cas') return openStatement(file.name, parsed);
+    const json = casFromPages(opened.pages, opened.sample);
+    stmt = null;
+    pending = { fileName: file.name, kind: 'holdings', parsed: I.parseCasparser(json) };
+    pending.source = pending.parsed.source;
+    recomputePending();
+    render();
+    $('#import-preview')?.scrollIntoView({ behavior: 'smooth' });
+    lookUpSchemeCodes(pending);
+    return;
   }
 }
 
@@ -964,11 +1200,12 @@ pages.import = () => {
   return `
   <div class="page-head"><div><h1>Import files</h1><div class="muted">Files are read on this device. Nothing is uploaded.</div></div></div>
   ${previewHtml()}
-  ${source('📈', 'Mutual funds', `CAMS statement PDF · ${ago(ages.mf)}`, IMPORT_HELP['import-cas'].steps, 'Pick PDF')}
+  ${source('🧾', 'Bank, card, EPF, NPS, insurance', 'Statements from YONO, Canara ai1, SBI Card, EPFO, NPS, SBI Life, LIC', ['Download the statement in the app (see <a href="#update">Monthly update</a> for each app).', 'Pick it here. The kind of statement is recognised by itself and each month is kept separately.'], 'Pick file')}
+  ${source('📈', 'Mutual funds', `Groww mutual-fund holdings (.xlsx) or a CAS PDF · ${ago(ages.mf)}`, IMPORT_HELP['import-cas'].steps, 'Pick file')}
   ${source('📊', 'Stocks & ETFs', `Groww / broker holdings report · ${ago(ages.broker)}`, IMPORT_HELP['import-broker'].steps, 'Pick file')}
   ${source('📉', 'Trades', 'Groww order history or a tradebook, for the Trading journal', ['Groww app → profile → <b>Reports</b> → <b>Order history</b> (Excel).', 'Pick it here. Buys and sells are paired into trades.'], 'Pick file')}
   <div class="card" data-dropzone style="border-style:dashed;text-align:center"><b>On a computer?</b><div class="small muted">Drop any of these files here, or a Wealth OS backup.</div></div>
-  <p class="small muted">EPF, NPS, PPF, deposits, savings, insurance, cards and loans have no file to import: add them once in <a href="#setup">Guided setup</a>, then keep them current in the <a href="#update">Monthly update</a>.</p>`;
+  <p class="small muted">PPF, FDs, RDs and loans have no statement to read: add them once in <a href="#setup">Guided setup</a> and type their balance in the <a href="#update">Monthly update</a>.</p>`;
 };
 
 const quickForms = {
@@ -1214,10 +1451,14 @@ const actions = {
     persist(); render(); scrollTo(0, 0);
     toast(`Saved ${n} balance${n === 1 ? '' : 's'}. Net worth: ${short(summary(state).netWorth)}.`);
   },
+  'stmt-save': () => saveStatement(),
+  'stmt-cancel': () => { stmt = null; render(); },
+  'month-step': (el) => { const ms = L.ledgerMonths(state, todayIso()); const cur = ms.includes(state._month) ? state._month : ms[ms.length - 1]; const i = Math.max(0, Math.min(ms.length - 1, ms.indexOf(cur) + +el.dataset.dir)); state._month = ms[i]; render(); },
   'import-apply': () => {
     const r = I.applyImport(state, pending.plan, pending.kind, uid);
     const what = pending.kind === 'trades' ? 'trades' : 'holdings';
     pending = null; persist(); render();
+    if (location.hash === '#update') scrollTo(0, 0);
     toast(`Imported: ${r.added} new, ${r.updated} updated ${what}.`);
   },
   'preset-alloc': () => {
@@ -1273,6 +1514,8 @@ document.addEventListener('change', (e) => {
   else if (t.dataset.map !== undefined && pending) { pending.mapping[t.dataset.map] = +t.value; recomputePending(); render(); }
   else if (t.dataset.pick !== undefined && pending) { pending.plan[+t.dataset.pick].selected = t.checked; render(); }
   else if (t.dataset.pickcls !== undefined && pending) { pending.plan[+t.dataset.pickcls].item.assetClass = t.value; }
+  else if (t.matches('[data-stmttarget]') && stmt) { stmt.target = t.value; render(); }
+  else if (t.matches('[data-month]')) { state._month = t.value; render(); }
   else if (t.matches('[data-cardcat]')) { state._cardCat = t.value; render(); }
   else if (t.matches('[data-carddate]')) { state._cardDate = t.value; render(); }
   else if (t.matches('[data-jf]')) { state._jf = t.value; render(); }
@@ -1293,7 +1536,7 @@ function render() {
   const sel = active && active.matches?.('input[data-calc],input[data-pos],input[data-newmoney]') ? `[data-${Object.keys(active.dataset)[0]}${active.dataset.calc ? `="${active.dataset.calc}"` : active.dataset.pos ? `="${active.dataset.pos}"` : ''}]` : null;
   main.innerHTML = pages[tab]();
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
-  const inBar = ['dashboard', 'holdings', 'sips', 'update'].includes(tab) ? tab : 'more';
+  const inBar = ['dashboard', 'holdings', 'monthly', 'update'].includes(tab) ? tab : 'more';
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === inBar));
   if (sel) { const el = $(sel, main); if (el) el.focus(); }
 }

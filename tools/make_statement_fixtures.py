@@ -1,0 +1,147 @@
+"""Synthetic statements shaped like the downloads from YONO (SBI), Canara ai1, SBI Card, the EPF member
+passbook, NPS (Protean CRA) and SBI Life. All names and numbers are made up. Used by tests/statements.test.mjs.
+Run: python tools/make_statement_fixtures.py   (needs reportlab, pypdf, cryptography)"""
+import io, os
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
+from pypdf import PdfReader, PdfWriter
+
+OUT = os.path.join(os.path.dirname(__file__), '..', 'tests', 'fixtures', 'statements')
+os.makedirs(OUT, exist_ok=True)
+
+def pdf(name, draw, password=None):
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4)
+    draw(c)
+    c.save()
+    data = buf.getvalue()
+    if password:
+        r = PdfReader(io.BytesIO(data)); w = PdfWriter()
+        for p in r.pages: w.add_page(p)
+        w.encrypt(password, algorithm='AES-128')
+        out = io.BytesIO(); w.write(out); data = out.getvalue()
+    open(os.path.join(OUT, name), 'wb').write(data)
+
+def row(c, y, cells, size=8):
+    """cells: [(x, text, align)] align 'l' or 'r' (x is the right edge for 'r')."""
+    c.setFont('Helvetica', size)
+    for x, t, a in cells:
+        (c.drawRightString if a == 'r' else c.drawString)(x, y, t)
+
+# ---------- SBI (YONO) account statement ----------
+def sbi(c):
+    c.setFont('Helvetica-Bold', 12); c.drawString(40, 800, 'STATE BANK OF INDIA')
+    row(c, 785, [(40, 'Account Name : Test Customer', 'l')], 9)
+    row(c, 772, [(40, 'Account Number : 00000031234561234', 'l')], 9)
+    row(c, 759, [(40, 'Statement from 01 Nov 2026 to 15 Dec 2026', 'l')], 9)
+    H = [(40, 'Txn Date', 'l'), (95, 'Value Date', 'l'), (150, 'Description', 'l'), (330, 'Ref No./Cheque No.', 'l'), (460, 'Debit', 'r'), (510, 'Credit', 'r'), (565, 'Balance', 'r')]
+    row(c, 735, H, 8)
+    rows = [
+        ('1 Nov 2026', '1 Nov 2026', ['BY TRANSFER-NEFT*HDFC0000001*', 'ACME TECHNOLOGIES PVT LTD SALARY'], 'N305260001', '', '95,000.00', '1,20,000.00'),
+        ('3 Nov 2026', '3 Nov 2026', ['TO TRANSFER-UPI/DR/630712/SWIGGY/'], '630712', '640.00', '', '1,19,360.00'),
+        ('5 Nov 2026', '5 Nov 2026', ['ACH DEBIT GROWW SIP'], 'ACH0501', '10,000.00', '', '1,09,360.00'),
+        ('10 Nov 2026', '10 Nov 2026', ['TO TRANSFER-RD INSTALMENT'], 'RD1011', '5,000.00', '', '1,04,360.00'),
+        ('18 Nov 2026', '18 Nov 2026', ['TO TRANSFER-UPI/DR/6321/SBI CARD', 'CARDSPAY'], '6321', '18,000.00', '', '86,360.00'),
+        ('25 Nov 2026', '25 Nov 2026', ['ATM WDL NFS CASH'], 'ATM25', '3,000.00', '', '83,360.00'),
+        ('1 Dec 2026', '1 Dec 2026', ['BY TRANSFER-NEFT*HDFC0000001*', 'ACME TECHNOLOGIES PVT LTD SALARY'], 'N335260001', '', '95,000.00', '1,78,360.00'),
+        ('4 Dec 2026', '4 Dec 2026', ['TO TRANSFER-UPI/DR/AMAZON PAY'], '6440', '2,499.00', '', '1,75,861.00'),
+        ('5 Dec 2026', '5 Dec 2026', ['ACH DEBIT GROWW SIP'], 'ACH0512', '10,000.00', '', '1,65,861.00'),
+        ('9 Dec 2026', '9 Dec 2026', ['BILLPAY AIRTEL BROADBAND'], 'BP09', '799.00', '', '1,65,062.00'),
+    ]
+    y = 718
+    for d, v, desc, ref, dr, cr, bal in rows:
+        row(c, y, [(40, d, 'l'), (95, v, 'l'), (150, desc[0], 'l'), (330, ref, 'l'), (460, dr, 'r'), (510, cr, 'r'), (565, bal, 'r')])
+        for extra in desc[1:]:
+            y -= 10; row(c, y, [(150, extra, 'l')])
+        y -= 16
+    row(c, y - 10, [(40, 'This is a computer generated statement and does not require a signature.', 'l')], 7)
+pdf('sbi-yono-statement.pdf', sbi, password='TEST1234')
+
+# ---------- Canara ai1 account statement (newest first, two-line header, dd-mm-yyyy) ----------
+def canara(c):
+    c.setFont('Helvetica-Bold', 12); c.drawString(40, 800, 'Canara Bank')
+    row(c, 785, [(40, 'Account Number: 1100XXXXXX9876', 'l')], 9)
+    row(c, 760, [(40, 'Txn', 'l'), (95, 'Value', 'l'), (150, 'Cheque', 'l'), (200, 'Description', 'l'), (380, 'Branch', 'l'), (455, 'Debit', 'r'), (505, 'Credit', 'r'), (565, 'Balance', 'r')], 8)
+    row(c, 751, [(40, 'Date', 'l'), (95, 'Date', 'l'), (150, 'No.', 'l'), (380, 'Code', 'l')], 8)
+    rows = [
+        ('12-12-2026', '12-12-2026', '', 'UPI/ZOMATO/FOOD', '2034', '450.00', '', '40,550.00'),
+        ('02-12-2026', '02-12-2026', '', 'INT.PD:01-09-2026 TO 30-11-2026', '2034', '', '1,000.00', '41,000.00'),
+        ('20-11-2026', '20-11-2026', '', 'UPI/BIGBASKET', '2034', '2,000.00', '', '40,000.00'),
+        ('01-11-2026', '01-11-2026', '', 'OPENING TRANSFER', '2034', '', '42,000.00', '42,000.00'),
+    ]
+    y = 735
+    for r in rows:
+        row(c, y, [(40, r[0], 'l'), (95, r[1], 'l'), (150, r[2], 'l'), (200, r[3], 'l'), (380, r[4], 'l'), (455, r[5], 'r'), (505, r[6], 'r'), (565, r[7], 'r')])
+        y -= 15
+pdf('canara-ai1-statement.pdf', canara)
+
+# ---------- SBI Card monthly bill ----------
+def card(c):
+    c.setFont('Helvetica-Bold', 12); c.drawString(40, 800, 'SBI Card')
+    row(c, 785, [(40, 'Credit Card Number  XXXX XXXX XXXX 5678', 'l')], 9)
+    row(c, 760, [(40, 'Statement Date', 'l'), (150, 'Payment Due Date', 'l'), (270, 'Total Amount Due', 'l'), (390, 'Minimum Amount Due', 'l'), (500, 'Credit Limit', 'l')], 8)
+    row(c, 748, [(40, '12 Dec 2026', 'l'), (150, '01 Jan 2027', 'l'), (270, '24,310.00', 'l'), (390, '1,220.00', 'l'), (500, '2,00,000.00', 'l')], 9)
+    row(c, 720, [(40, 'Date', 'l'), (110, 'Transaction Details', 'l'), (560, 'Amount ( ₹ )', 'r')], 8)
+    rows = [
+        ('14 Nov 26', 'PAYMENT RECEIVED THANK YOU', '18,000.00 C'),
+        ('16 Nov 26', 'AMAZON PAY INDIA BANGALORE', '6,499.00 D'),
+        ('21 Nov 26', 'SWIGGY BANGALORE', '860.00 D'),
+        ('29 Nov 26', 'HPCL FUEL STATION', '3,200.00 D'),
+        ('05 Dec 26', 'NETFLIX.COM', '649.00 D'),
+        ('09 Dec 26', 'FLIPKART INTERNET', '13,102.00 D'),
+    ]
+    y = 705
+    for d, t, a in rows:
+        row(c, y, [(40, d, 'l'), (110, t, 'l'), (560, a, 'r')]); y -= 15
+pdf('sbi-card-bill.pdf', card, password='12345678')
+
+# ---------- EPF member passbook ----------
+def epf(c):
+    c.setFont('Helvetica-Bold', 11); c.drawString(40, 805, "Employees' Provident Fund Organisation - Member Passbook")
+    row(c, 790, [(40, 'Member Id / Name : KABCD12345670000012345 / TEST MEMBER', 'l'), (380, 'UAN : 100000000001', 'l')], 8)
+    H = [(40, 'Wage Month', 'l'), (95, 'Transaction Date', 'l'), (165, 'Transaction Type', 'l'), (220, 'Particulars', 'l'), (380, 'EPF Wages', 'r'), (425, 'EPS Wages', 'r'), (475, 'Employee Share', 'r'), (525, 'Employer Share', 'r'), (565, 'Pension', 'r')]
+    row(c, 765, H, 7)
+    row(c, 748, [(40, 'OB Int. Updated upto 31/03/2026', 'l'), (475, '2,40,000', 'r'), (525, '80,000', 'r'), (565, '90,000', 'r')], 8)
+    y = 732
+    for i, (wm, td) in enumerate([('Apr-2026', '15-05-2026'), ('May-2026', '15-06-2026'), ('Jun-2026', '15-07-2026'), ('Jul-2026', '14-08-2026'), ('Aug-2026', '15-09-2026'), ('Sep-2026', '15-10-2026'), ('Oct-2026', '14-11-2026')]):
+        row(c, y, [(40, wm, 'l'), (95, td, 'l'), (165, 'CR', 'l'), (220, f'Cont. For Due-Month {td[3:5]}{td[6:]}', 'l'), (380, '30,000', 'r'), (425, '15,000', 'r'), (475, '3,600', 'r'), (525, '2,350', 'r'), (565, '1,250', 'r')], 8)
+        y -= 14
+    row(c, y - 6, [(40, 'Total Contributions for the year [ 2026 ]', 'l'), (475, '25,200', 'r'), (525, '16,450', 'r'), (565, '8,750', 'r')], 8)
+pdf('epf-passbook.pdf', epf)
+
+# ---------- NPS transaction statement (Protean CRA) ----------
+def nps(c):
+    c.setFont('Helvetica-Bold', 11); c.drawString(40, 805, 'NPS - National Pension System  Transaction Statement for Tier I Account')
+    row(c, 790, [(40, 'PRAN : 110012345678', 'l'), (300, 'Statement Date : 10-Dec-2026', 'l')], 8)
+    row(c, 765, [(40, 'Total Contribution in your account', 'l'), (250, 'Value of your Holdings (Investments) as on 09-Dec-2026', 'l')], 8)
+    row(c, 752, [(40, '1,85,000.00', 'l'), (250, '2,31,456.78', 'l')], 9)
+    row(c, 725, [(40, 'Contribution/Redemption Details during the selected period', 'l')], 9)
+    row(c, 710, [(40, 'Date', 'l'), (110, 'Particulars', 'l'), (300, 'Uploaded By', 'l'), (440, 'Employee Contribution', 'r'), (560, 'Total', 'r')], 8)
+    y = 695
+    for d, amt in [('05-Oct-2026', '5,000.00'), ('05-Nov-2026', '5,000.00'), ('05-Dec-2026', '5,000.00')]:
+        row(c, y, [(40, d, 'l'), (110, 'By Voluntary Contributions', 'l'), (300, 'eNPS', 'l'), (440, amt, 'r'), (560, amt, 'r')]); y -= 14
+    row(c, y - 10, [(40, 'Transaction Details', 'l')], 9)
+    row(c, y - 24, [(40, 'Scheme - SBI PENSION FUND SCHEME E - TIER I', 'l')], 8)
+    row(c, y - 38, [(40, 'Date', 'l'), (110, 'Description', 'l'), (440, 'Amount', 'r'), (500, 'NAV', 'r'), (560, 'Units', 'r')], 8)
+    row(c, y - 52, [(40, '05-Nov-2026', 'l'), (110, 'By Voluntary Contributions', 'l'), (440, '2,500.00', 'r'), (500, '52.1234', 'r'), (560, '47.9631', 'r')], 8)
+pdf('nps-statement.pdf', nps)
+
+# ---------- SBI Life ULIP unit statement with premium history ----------
+def life(c):
+    c.setFont('Helvetica-Bold', 11); c.drawString(40, 805, 'SBI Life Insurance Co. Ltd.  Unit Statement')
+    row(c, 790, [(40, 'Policy Number : 1A234567890', 'l'), (300, 'Plan : SBI Life - Smart Wealth Builder', 'l')], 8)
+    row(c, 770, [(40, 'Fund Value as on 30-Nov-2026 : Rs. 2,18,450.25', 'l')], 9)
+    row(c, 756, [(40, 'Sum Assured : 10,00,000', 'l'), (300, 'Next Premium Due Date : 28-Dec-2026', 'l')], 8)
+    row(c, 730, [(40, 'Date', 'l'), (110, 'Transaction', 'l'), (300, 'Premium Amount', 'r')], 8)
+    y = 715
+    for d in ['28-Dec-2024', '28-Dec-2025']:
+        row(c, y, [(40, d, 'l'), (110, 'Renewal Premium Received', 'l'), (300, '50,000.00', 'r')]); y -= 14
+pdf('sbi-life-statement.pdf', life)
+
+# ---------- YONO "Excel" download as tab-separated text ----------
+tsv = 'Account Name :\tTest Customer\nAccount Number :\t00000031234561234\n\nTxn Date\tValue Date\tDescription\tRef No./Cheque No.\tDebit\tCredit\tBalance\n' \
+      '1 Nov 2026\t1 Nov 2026\tBY TRANSFER-NEFT SALARY ACME TECHNOLOGIES PVT LTD\tN1\t\t95,000.00\t1,20,000.00\n' \
+      '3 Nov 2026\t3 Nov 2026\tTO TRANSFER-UPI/DR/SWIGGY\t2\t640.00\t\t1,19,360.00\n' \
+      '1 Dec 2026\t1 Dec 2026\tBY TRANSFER-NEFT SALARY ACME TECHNOLOGIES PVT LTD\tN2\t\t95,000.00\t2,14,360.00\n'
+open(os.path.join(OUT, 'sbi-yono-statement.xls'), 'w').write(tsv)
+print('written to', OUT)

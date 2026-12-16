@@ -64,6 +64,7 @@ export function emptyState() {
     history: [], // [{date, netWorth, invested}]
     settings: { remindDaysAhead: 3, notifications: false },
     setup: { have: [], skipped: [] }, // guided setup: account kinds you said you have
+    ledger: { months: {} }, // {'YYYY-MM': {accountKey: {end, added, withdrawn, credits, debits, cats, bill, ...}}}
   };
 }
 
@@ -86,6 +87,7 @@ export function migrate(s) {
   out.learning = { ...base.learning, ...(s.learning || {}) };
   out.settings = { ...base.settings, ...(s.settings || {}) };
   out.setup = { ...base.setup, ...(s.setup || {}) };
+  out.ledger = s.ledger && typeof s.ledger.months === 'object' ? s.ledger : { months: {} };
   for (const k of ['holdings', 'liabilities', 'sips', 'goals', 'cards', 'trades', 'journal', 'history']) {
     if (!Array.isArray(out[k])) out[k] = [];
   }

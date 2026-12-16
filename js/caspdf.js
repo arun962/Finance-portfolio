@@ -459,13 +459,17 @@ export function parseCamsDetailed(pages, fileType = 'CAMS') {
  * Open (decrypt) a CAS PDF with PDF.js and parse it. `pdfjs` is the PDF.js module.
  * Throws {code: 'PASSWORD_NEEDED' | 'PASSWORD_WRONG' | 'UNSUPPORTED'} errors for the UI.
  */
-export async function readCasPdf(pdfjs, data, password) {
+/**
+ * Open (decrypt) any PDF with PDF.js and return its positioned lines per page and the first pages' raw text.
+ * Throws {code: 'PASSWORD_NEEDED' | 'PASSWORD_WRONG'} errors for the UI.
+ */
+export async function openPdf(pdfjs, data, password) {
   let doc;
   try {
     doc = await pdfjs.getDocument({ data, password, verbosity: 0, isEvalSupported: false, useSystemFonts: false }).promise;
   } catch (e) {
     if (e && e.name === 'PasswordException') {
-      const err = new Error(e.code === 2 ? 'Wrong password. CAS PDFs use the password you set when requesting the statement (NSDL/CDSL: usually your PAN in capitals).' : 'This PDF needs its password.');
+      const err = new Error(e.code === 2 ? 'Wrong password for this PDF.' : 'This PDF needs its password.');
       err.code = e.code === 2 ? 'PASSWORD_WRONG' : 'PASSWORD_NEEDED';
       throw err;
     }
@@ -482,6 +486,17 @@ export async function readCasPdf(pdfjs, data, password) {
     page.cleanup();
   }
   await (doc.destroy ? doc.destroy() : doc.loadingTask?.destroy?.());
+  return { pages, sample };
+}
+
+/** Read a CAMS/KFintech CAS PDF (see openPdf for errors). */
+export async function readCasPdf(pdfjs, data, password) {
+  const { pages, sample } = await openPdf(pdfjs, data, password);
+  return casFromPages(pages, sample);
+}
+
+/** Already-opened pages -> casparser-shaped JSON, or an UNSUPPORTED error. */
+export function casFromPages(pages, sample) {
   const { fileType, casType } = detectCas(sample);
   if (fileType === 'CAMS' || fileType === 'KFINTECH') {
     if (casType !== 'DETAILED') {

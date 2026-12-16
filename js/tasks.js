@@ -24,13 +24,13 @@ export const ACCOUNTS = [
     where: 'Your bank app (YONO for SBI) → PPF account → balance.', every: 180 },
   { id: 'fd', label: 'Fixed deposits', icon: '🔒', sub: 'Bank or company FDs', how: 'fd', multi: true,
     has: (s) => s.holdings.some((h) => h.type === 'fd'),
-    where: 'Bank app (YONO) → Deposits. Value today = principal + interest so far.', every: 180 },
+    where: 'Bank app (YONO / ai1) → Deposits. Value today = principal + interest so far.', every: 180 },
   { id: 'rd', label: 'Recurring deposit', icon: '🔁', sub: 'Monthly bank RD', how: 'rd', multi: true,
     has: (s) => s.holdings.some((h) => h.type === 'rd'),
-    where: 'Bank app (YONO) → Deposits → RD balance.', every: 90 },
+    where: 'Bank app (YONO / ai1) → Deposits → RD balance.', every: 90 },
   { id: 'savings', label: 'Savings account', icon: '💰', sub: 'Bank balance', how: 'savings', multi: true,
     has: (s) => s.holdings.some((h) => h.type === 'cash'),
-    where: 'Bank app (YONO) home screen.', every: 30 },
+    where: 'Your bank app (YONO, Canara ai1…) home screen. Or pick the statement above instead.', every: 30 },
   { id: 'insurance', label: 'Insurance policy', icon: '🛡️', sub: 'SBI Life, LIC, ULIP, term', how: 'insurance', multi: true,
     has: (s) => s.holdings.some((h) => h.type === 'insurance'),
     where: 'Insurer app (SBI Life Smart Care) or the yearly statement: fund value / surrender value.', every: 180 },
@@ -110,8 +110,14 @@ export function todoList(state, today = new Date(), limit = 6) {
   }
 
   const ages = statementAges(state, today);
-  if (ages.mf && ages.mfDays > 35) out.push({ id: 'stmt:mf', level: 'info', title: 'Refresh mutual funds', detail: `Last statement ${ages.mfDays} days ago. Request a new CAMS statement and pick the PDF.`, action: 'update', label: 'Update' });
+  if (ages.mf && ages.mfDays > 35) out.push({ id: 'stmt:mf', level: 'info', title: 'Refresh mutual funds', detail: `Last statement ${ages.mfDays} days ago. Download the Groww mutual-fund holdings report and pick it.`, action: 'update', label: 'Update' });
   if (ages.broker && ages.brokerDays > 35) out.push({ id: 'stmt:broker', level: 'info', title: 'Refresh stocks', detail: `Last broker report ${ages.brokerDays} days ago.`, action: 'update', label: 'Update' });
+  const logs = Object.values(state.settings?.lastStatement || {});
+  if (logs.length) {
+    const oldest = logs.sort()[0];
+    const d = ageDays(oldest, today);
+    if (d > 35) out.push({ id: 'stmt:apps', level: 'info', title: "Add last month's statements", detail: `Bank, card, EPF, NPS or policy statement last added ${d} days ago. Each month stays separate.`, action: 'update', label: 'Update' });
+  }
   const stale = manualItems(state, today).filter((m) => m.stale);
   if (stale.length) out.push({ id: 'update:balances', level: 'info', title: `Update ${stale.length} balance${stale.length > 1 ? 's' : ''}`, detail: `${stale.slice(0, 3).map((m) => m.name.replace(/ — .*/, '')).join(', ')}${stale.length > 3 ? '…' : ''} · about 2 minutes`, action: 'update', label: 'Update' });
 
