@@ -155,6 +155,64 @@ function assign(segs, cols) {
   return rec;
 }
 
+
+// ---------- headerless fallback: dated lines + running balance ----------
+const ANY_DATE = /(\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[\s-][A-Za-z]{3,9}[\s-,]+\d{2,4}|\d{4}-\d{2}-\d{2})/;
+const AMT_G = /(?<![\d,.\/-])((?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{2})(?!\d)\s*(Cr|Dr|CR|DR)?/g;
+const CREDIT_WORDS = /\b(BY\s|CR\b|CREDIT|SALARY|INT\.?\s*PD|INTEREST|REFUND|DEPOSIT|REVERSAL|CASHBACK|DIVIDEND)/i;
+
+/** Find rows that start with a date and end with amounts; decide in/out from how the balance moves. */
+export function txnsFromText(pages) {
+  const rows = [];
+  for (const lines of pages) {
+    for (const l of lines) {
+      const text = segments(l).map((x) => x.text).join(' ').replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      const dm = text.slice(0, 22).match(ANY_DATE);
+      const amts = [...text.matchAll(AMT_G)].map((m) => ({ v: amountOf(m[1]).value, mark: m[2] || '', at: m.index, len: m[0].length }));
+      if (dm && dm.index <= 6 && toIsoDate(dm[1].replace(/\s+/g, ' ')) && amts.length) {
+        let rest = text.slice(dm.index + dm[0].length).trim();
+        const dm2 = rest.slice(0, 22).match(ANY_DATE); // a second date column (value date)
+        if (dm2 && dm2.index === 0 && toIsoDate(dm2[1].replace(/\s+/g, ' '))) rest = rest.slice(dm2[0].length).trim();
+        const firstAmt = rest.search(new RegExp(AMT_G.source));
+        const desc = (firstAmt >= 0 ? rest.slice(0, firstAmt) : rest).replace(/\s+/g, ' ').trim();
+        rows.push({ date: toIsoDate(dm[1].replace(/\s+/g, ' ')), desc, amts, text });
+      } else if (rows.length && !amts.length && !/^(page|opening|closing|total|statement|this is|date|account|branch|ifsc|customer|generated)/i.test(text) && text.length < 90) {
+        rows[rows.length - 1].desc += ` ${text}`;
+      }
+    }
+  }
+  if (!rows.length) return [];
+  // chronological order for the balance chain
+  const newestFirst = rows.length > 1 && rows[0].date > rows[rows.length - 1].date;
+  const chron = newestFirst ? [...rows].reverse() : rows;
+  const out = [];
+  let prev = null;
+  for (const r of chron) {
+    const a = r.amts;
+    const balance = a.length >= 2 ? a[a.length - 1] : null;
+    const amt = a.length >= 2 ? a[a.length - 2] : a[0];
+    let sign = 0;
+    if (balance && prev != null) { const d = balance.v - prev; sign = Math.abs(Math.abs(d) - amt.v) < 0.011 ? (d > 0 ? 1 : -1) : 0; }
+    if (!sign && amt.mark) sign = /^c/i.test(amt.mark) ? 1 : -1;
+    if (!sign) sign = CREDIT_WORDS.test(r.desc) ? 1 : -1;
+    out.push({ date: r.date, desc: r.desc, debit: sign < 0 ? String(amt.v) : '', credit: sign > 0 ? String(amt.v) : '', balance: balance ? String(balance.v) : '' });
+    if (balance) prev = balance.v;
+  }
+  return out;
+}
+
+/** Share of rows whose amount matches the change in running balance (1 = perfectly consistent). */
+export function chainScore(txns) {
+  const ts = txns.filter((t) => t.balance != null);
+  if (ts.length < 2) return 0;
+  const chron = ts[0].date > ts[ts.length - 1].date ? [...ts].reverse() : ts;
+  let ok = 0;
+  for (let i = 1; i < chron.length; i++) if (Math.abs(chron[i].balance - chron[i - 1].balance - chron[i].amount) < 0.011) ok++;
+  return ok / (chron.length - 1);
+}
+const maskSample = (pages) => pages.flatMap((p) => p).slice(0, 45).map((l) => segments(l).map((x) => x.text).join(' | ').replace(/\d{9,}/g, (m) => '•'.repeat(m.length - 4) + m.slice(-4))).filter(Boolean);
+
 // ---------- spending categories ----------
 export const CATEGORIES = [
   ['Income', /salary|sal\s*cr|neft.*(pvt|ltd|limited|technolog)|interest\s*(cr|credit|paid)|int\.?pd|dividend|refund|cashback|reversal/i],
@@ -400,9 +458,11 @@ export function detectKind(text) {
   if (/\bPRAN\b/i.test(text) && /(NPS|national\s+pension|tier\s*-?\s*i)/i.test(text)) return 'nps';
   if (/policy\s*(no|number)/i.test(text) && /(premium|fund\s+value|surrender|sum\s+assured)/i.test(text)) return 'insurance';
   if (/balance/i.test(text) && /(debit|withdraw|credit|deposit|narration|particulars)/i.test(text)) return 'bank';
+  const dated = text.split('\n').filter((l) => /^\s*\d{1,2}[-/. ][A-Za-z0-9]{1,9}[-/. ,]+\d{2,4}\b/.test(l) && /\d\.\d{2}\s*(Cr|Dr|CR|DR)?\s*$/.test(l)).length;
+  if (dated >= 3 && /(account|a\/c|statement|savings|bank)/i.test(text)) return 'bank';
   return 'unknown';
 }
-export const KIND_LABEL = { bank: 'Bank statement', card: 'Credit-card bill', epf: 'EPF passbook', nps: 'NPS statement', insurance: 'Insurance policy document', cas: 'Mutual-fund statement (CAS)' };
+export const KIND_LABEL = { bank: 'Bank statement', card: 'Credit-card bill', epf: 'EPF passbook', nps: 'NPS statement', insurance: 'Insurance policy document', cas: 'Mutual-fund statement (CAS)', unknown: 'Statement not recognised' };
 
 /** Bank name and account last 4 digits from the statement header, for matching to your accounts. */
 export function bankIdentity(text) {
@@ -423,8 +483,15 @@ export function parseStatementPages(pages) {
   else if (kind === 'insurance') out = parseInsurance(pages);
   else if (kind === 'bank') {
     const tbl = tableFromLines(pages);
-    out = { kind: 'bank', ...(tbl ? bankFromRows(tbl.rows) : { txns: [], months: {}, current: null }) };
-  } else out = { kind, months: {} };
+    let best = tbl ? bankFromRows(tbl.rows) : { txns: [], months: {}, current: null };
+    let how = 'table';
+    // second opinion that does not depend on header names; keep whichever agrees better with the running balance
+    const alt = bankFromRows(txnsFromText(pages));
+    if (alt.txns.length && (!best.txns.length || chainScore(alt.txns) > chainScore(best.txns) + 0.05)) { best = alt; how = 'lines'; }
+    out = { kind: 'bank', ...best, how };
+    out.consistency = chainScore(out.txns);
+    if (!out.txns.length) out.sample = maskSample(pages);
+  } else out = { kind, months: {}, sample: maskSample(pages) };
   if (kind === 'card') {
     const id = bankIdentity(text);
     out.issuer = /sbi\s*card/i.test(text) ? 'SBI Card' : id.bank;
@@ -446,7 +513,10 @@ export function parseStatementRows(rows, nameHint = '') {
 
 function warningsFor(p) {
   const w = [];
+  if (p.kind === 'unknown') w.push('This PDF was not recognised as a bank statement, card bill, EPF passbook, NPS statement or policy document.');
+  if (p.sample && !p.sample.length) w.push('This PDF has no readable text; it is probably a scanned image. Download the statement again as a text PDF, or as Excel/CSV.');
   if (p.kind === 'bank' && !p.txns?.length) w.push('No transactions were recognised. If this is a bank statement, try the Excel download instead of PDF, or send the header row so the reader can be taught it.');
+  if (p.kind === 'bank' && p.txns?.length && p.consistency != null && p.txns.length > 2 && p.consistency < 0.8) w.push(`The running balance doesn't fully agree with the amounts read (${Math.round(p.consistency * 100)}% of rows match), so some rows may be misread. Check the totals below before saving.`);
   if (p.kind === 'bank' && p.txns?.length && !p.current) w.push('No running balance column was found, so the closing balance is unknown; enter it by hand.');
   if (p.kind === 'card' && p.summary.bill == null) w.push('The total amount due was not found on this bill; enter it by hand.');
   if (p.kind === 'epf' && !p.current) w.push('No balance rows were recognised in this passbook.');

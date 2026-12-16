@@ -79,3 +79,18 @@ test('categories', () => {
   assert.equal(categorize('UPI/SWIGGY/xyz'), 'Food & dining');
   assert.equal(categorize('NEFT SALARY ACME', true), 'Income');
 });
+
+test('bank PDF whose headers are unknown still reads, direction from the running balance', async () => {
+  const r = await read('odd-bank-statement.pdf');
+  assert.equal(r.kind, 'bank'); assert.equal(r.how, 'lines');
+  assert.deepEqual(r.txns.map((t) => t.amount), [95000, -640, -10000, 1200]);
+  assert.match(r.txns[1].desc, /SWIGGY ORDER 8821 BANGALORE/, 'wrapped description joined');
+  assert.equal(r.current.value, 110560);
+  assert.equal(r.months['2026-11'].credits, 96200);
+  assert.equal(r.consistency, 1);
+});
+test('existing layouts still use the table reader and stay consistent', async () => {
+  const r = await read('sbi-yono-statement.pdf', 'TEST1234');
+  assert.equal(r.consistency, 1);
+  assert.equal(r.txns.length, 10);
+});

@@ -468,7 +468,6 @@ function newAccountName(p) {
 }
 
 function openStatement(fileName, parsed) {
-  if (parsed.kind === 'unknown') return alert(`${fileName}: this doesn't look like a bank statement, card bill, EPF passbook, NPS statement or policy document. If it is one, send the header row (without personal details) so the reader can learn it.`);
   stmt = { fileName, parsed, target: defaultTarget(parsed) };
   pending = null;
   if (location.hash !== '#update') location.hash = '#update'; else render();
@@ -499,16 +498,21 @@ function stmtMonthsHtml(p) {
 function stmtPreviewHtml() {
   const p = stmt.parsed;
   const targets = stmtTargets(p);
-  return `<div class="card" id="stmt-preview"><h2>${esc(St.KIND_LABEL[p.kind] || 'Statement')}</h2>
+  const saveable = Object.keys(p.months || {}).length > 0;
+  return `<div class="card" id="stmt-preview"><h2>${esc(St.KIND_LABEL[p.kind] || 'Statement')}${saveable ? '' : ' — nothing could be read'}</h2>
     <div class="muted small">${esc(stmt.fileName)} · read on this phone, nothing uploaded</div>
     ${(p.warnings || []).map((w) => `<div class="callout warn small">${esc(w)}</div>`).join('')}
     <ul class="list facts">${stmtSummaryHtml(p)}</ul>
     ${stmtMonthsHtml(p)}
-    <label class="field"><span>Save to</span><select data-stmttarget>
+    ${p.sample ? `<details class="small" open><summary>What the reader saw in this file</summary>
+      <p class="muted">Account numbers are masked. Blank out your name and any other personal details, then send this to the developer so the reader can learn your layout.</p>
+      <pre class="sample" id="stmt-sample">${esc(p.sample.length ? p.sample.join('\n') : '(no text found: the PDF may be a scanned image)')}</pre>
+      <button class="btn small" data-action="stmt-copy">Copy</button></details>` : ''}
+    ${saveable ? `<label class="field"><span>Save to</span><select data-stmttarget>
       ${targets.map((t) => `<option value="${t.key}" ${stmt.target === t.key ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
       <option value="new" ${stmt.target === 'new' ? 'selected' : ''}>New account: ${esc(newAccountName(p))}</option></select>
-      <div class="hint">Each month is kept separately. Saving a month again replaces it; nothing is added up twice.</div></label>
-    <div class="sticky-actions"><button class="btn" data-action="stmt-cancel">Cancel</button> <button class="btn primary big" data-action="stmt-save">Save</button></div></div>`;
+      <div class="hint">Each month is kept separately. Saving a month again replaces it; nothing is added up twice.</div></label>` : ''}
+    <div class="sticky-actions"><button class="btn" data-action="stmt-cancel">${saveable ? 'Cancel' : 'Close'}</button> ${saveable ? '<button class="btn primary big" data-action="stmt-save">Save</button>' : ''}</div></div>`;
 }
 
 function createAccountFor(p) {
@@ -582,6 +586,7 @@ function saveStatement() {
   }
   (state.settings.lastStatement ||= {})[stmtLogKey(p)] = todayIso();
   const n = months?.length || 0;
+  if (n) state._month = [...months].sort().pop();
   stmt = null;
   persist(); render(); scrollTo(0, 0);
   toast(`Saved ${n} month${n === 1 ? '' : 's'}. See them on the Monthly page.`);
@@ -638,7 +643,8 @@ function barList(entries, total) {
 pages.monthly = () => {
   const now = todayIso();
   const months = L.ledgerMonths(state, now);
-  const m = months.includes(state._month) ? state._month : months[months.length - 1];
+  const lastWithData = [...months].reverse().find((x) => Object.values(L.ensureLedger(state).months[x] || {}).some((e) => e.src === 'statement'));
+  const m = months.includes(state._month) ? state._month : (lastWithData || months[months.length - 1]);
   const v = L.monthView(state, m);
   const idx = months.indexOf(m);
   const series = L.netWorthByMonth(state, now);
@@ -1453,6 +1459,7 @@ const actions = {
   },
   'stmt-save': () => saveStatement(),
   'stmt-cancel': () => { stmt = null; render(); },
+  'stmt-copy': async () => { const t = $('#stmt-sample')?.textContent || ''; try { await navigator.clipboard.writeText(t); toast('Copied.'); } catch { const r = document.createRange(); r.selectNodeContents($('#stmt-sample')); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Selected. Press copy.'); } },
   'month-step': (el) => { const ms = L.ledgerMonths(state, todayIso()); const cur = ms.includes(state._month) ? state._month : ms[ms.length - 1]; const i = Math.max(0, Math.min(ms.length - 1, ms.indexOf(cur) + +el.dataset.dir)); state._month = ms[i]; render(); },
   'import-apply': () => {
     const r = I.applyImport(state, pending.plan, pending.kind, uid);

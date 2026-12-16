@@ -145,3 +145,25 @@ tsv = 'Account Name :\tTest Customer\nAccount Number :\t00000031234561234\n\nTxn
       '1 Dec 2026\t1 Dec 2026\tBY TRANSFER-NEFT SALARY ACME TECHNOLOGIES PVT LTD\tN2\t\t95,000.00\t2,14,360.00\n'
 open(os.path.join(OUT, 'sbi-yono-statement.xls'), 'w').write(tsv)
 print('written to', OUT)
+
+# ---------- a bank statement whose headers the table reader does not know (forces the headerless fallback) ----------
+def odd_bank(c):
+    c.setFont('Helvetica-Bold', 12); c.drawString(40, 800, 'State Bank of India')
+    row(c, 785, [(40, 'Account Number : 00000031234561234', 'l')], 9)
+    row(c, 760, [(40, 'Dt.', 'l'), (95, 'Narration / Details', 'l'), (330, 'Chq.', 'l'), (440, 'Out', 'r'), (500, 'In', 'r'), (565, 'Bal.', 'r')], 8)
+    rows = [  # newest last; one word cell for date so no spacing cues
+        ('01/11/2026', 'BY TRANSFER-NEFT SALARY ACME', '', '', '95,000.00', '1,20,000.00'),
+        ('03/11/2026', 'TO TRANSFER-UPI/SWIGGY', '', '640.00', '', '1,19,360.00'),
+        ('', 'ORDER 8821 BANGALORE', '', '', '', ''),
+        ('05/11/2026', 'ACH DEBIT GROWW SIP', '', '10,000.00', '', '1,09,360.00'),
+        ('20/11/2026', 'UPI/REFUND AMAZON', '', '', '1,200.00', '1,10,560.00'),
+    ]
+    y = 745
+    for d, desc, chq, out, inn, bal in rows:
+        cells = [(95, desc, 'l')]
+        if d: cells.insert(0, (40, d, 'l'))
+        if out: cells.append((440, out, 'r'))
+        if inn: cells.append((500, inn, 'r'))
+        if bal: cells.append((565, bal, 'r'))
+        row(c, y, cells); y -= 15
+pdf('odd-bank-statement.pdf', odd_bank)
