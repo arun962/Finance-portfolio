@@ -1,5 +1,6 @@
 // What needs doing, in plain words: guided-setup catalogue, the "to do" list on Home,
 // and the list of balances to refresh in the monthly update. Pure functions (tested).
+import { accounts, monthLabel, prevMonth } from './ledger.js';
 import { audit } from './audit.js';
 import { daysBetween, isoDate } from './finance.js';
 import { upcoming, insights } from './insights.js';
@@ -82,6 +83,21 @@ export function statementAges(state, today = new Date()) {
   return { mf, mfDays: ageDays(mf, today), broker, brokerDays: ageDays(broker, today) };
 }
 
+/** Accounts whose statement for last month has not arrived yet (only ones you have given statements for before). */
+export function missingStatements(state, today) {
+  const month = prevMonth(today.slice(0, 7)), names = [];
+  for (const a of accounts(state)) {
+    const mine = (state.txns || []).filter((t) => t.acct === a.key && t.src === 'stmt').map((t) => t.date).sort();
+    if (!mine.length) continue;
+    const on = state.settings?.stmtOn?.[a.key];
+    const late = a.type === 'card'
+      ? !(a.ref.lastBill?.date > `${prevMonth(month)}-31`) || (new Date(today) - new Date(a.ref.lastBill.date)) / 86400000 > 34
+      : mine[mine.length - 1].slice(0, 7) < month || (on && on.slice(0, 7) <= month);
+    if (late) names.push(a.name);
+  }
+  return { month, names };
+}
+
 const LEVEL_RANK = { critical: 0, serious: 1, warning: 2, info: 3, good: 4 };
 
 /**
@@ -111,8 +127,11 @@ export function todoList(state, today = new Date(), limit = 6) {
   const ages = statementAges(state, today);
   if (ages.mf && ages.mfDays > 35) out.push({ id: 'stmt:mf', level: 'info', title: 'Refresh mutual funds', detail: `Last statement ${ages.mfDays} days ago. Download the Groww mutual-fund holdings report and pick it.`, action: 'add', label: 'Update' });
   if (ages.broker && ages.brokerDays > 35) out.push({ id: 'stmt:broker', level: 'info', title: 'Refresh stocks', detail: `Last broker report ${ages.brokerDays} days ago.`, action: 'add', label: 'Update' });
+  const need = missingStatements(state, isoDate(today));
   const logs = Object.values(state.settings?.lastStatement || {});
-  if (logs.length) {
+  if (need.names.length && !state.audit?.ok?.[`gap:stmts:${need.month}`]) {
+    out.push({ id: `gap:stmts:${need.month}`, level: 'warning', title: `Add ${monthLabel(need.month)} statements`, detail: `${need.names.join(', ')}. Pick or share them all at once.`, action: 'add', label: 'Add' });
+  } else if (logs.length) {
     const oldest = logs.sort()[0];
     const d = ageDays(oldest, today);
     if (d > 35) out.push({ id: 'stmt:apps', level: 'info', title: "Add last month's statements", detail: `Bank, card, EPF, NPS or policy statement last added ${d} days ago. Each month stays separate.`, action: 'add', label: 'Update' });

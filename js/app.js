@@ -45,6 +45,7 @@ const STATUS_LABEL = { critical: 'Act now', serious: 'Important', warning: 'Watc
 
 // Keys starting with _ are transient UI state (calculator inputs, filters) and are never saved.
 function persist() {
+  if (state._result && !batch) state._result.snap = null; // something else changed since: undoing would lose it
   A.learn(state, todayIso());
   snapshotHistory();
   if (state.holdings.length || state.cards.length || state.liabilities.length) L.snapshotMonth(state, todayIso());
@@ -271,6 +272,7 @@ pages.dashboard = () => {
     </div>
     ${allocationMini(S)}
   </div>
+  ${resultHtml()}
   <div class="card"><h2>${todos.length ? `${todos.length} thing${todos.length > 1 ? 's' : ''} need${todos.length > 1 ? '' : 's'} you` : 'Nothing needs you'}</h2>
     ${todos.length ? todoHtml(todos) : ''}
     ${chk.count ? `<details class="small checked"><summary>Checked ${plural(chk.count, 'transaction')}, ${fmtDate(chk.from)} to ${fmtDate(chk.to)}</summary><ul>${chk.passed.map((x) => `<li>✓ ${esc(x)}</li>`).join('')}</ul></details>` : '<p class="muted small">Add a bank or card statement and the app checks it for double charges, fees, missed SIPs and unpaid bills.</p>'}</div>
@@ -427,7 +429,7 @@ pages.setup = () => {
     const help = IMPORT_HELP[a.how];
     return `${head}${addedHtml}${pending ? previewHtml() : `
       <div class="card"><h2>${help.title}</h2><ol class="steps">${help.steps.map((s) => `<li>${s}</li>`).join('')}</ol>
-      <label class="btn primary big">${help.button}<input type="file" accept=".pdf,.xlsx,.xls,.csv,.json,application/pdf" data-importfile hidden></label>
+      <label class="btn primary big">${help.button}<input type="file" accept=".pdf,.xlsx,.xls,.csv,.json,application/pdf" data-importfile multiple hidden></label>
       <p class="small muted">${help.note} The file is read on this phone; nothing is uploaded.</p>
       ${a.id === 'mf' ? '<details class="small"><summary>No statement yet? Add funds by name instead</summary><p>Go to <a href="#holdings">Investments</a> → <i>Add a mutual fund by name</i>. You\'ll need to type units and amount invested yourself.</p></details>' : ''}</div>`}${nav}`;
   }
@@ -443,8 +445,8 @@ pages.setup = () => {
 // ---------- monthly update ----------
 // ---------- statements from your apps (bank, card, EPF, NPS, insurance), read on the device ----------
 const APP_SOURCES = [
-  { id: 'yono', icon: '🏦', name: 'SBI savings (YONO)', log: 'bank:SBI', steps: ['Open <b>YONO SBI</b> → <b>Accounts</b> → tap your savings account.', 'Tap <b>Account statement</b> (or "Download statement"), choose <b>last month</b> or a date range.', 'Download as <b>PDF</b>. It is password-protected: when you pick it here, enter the password, or fill in your birth date and mobile digits and the usual formats are tried for you.', 'Come back and tap <b>Pick a statement</b>.'] },
-  { id: 'canara', icon: '🏦', name: 'Canara Bank (ai1)', log: 'bank:Canara Bank', steps: ['Open <b>Canara ai1</b> → <b>Accounts</b> → your account → <b>Statement</b>.', 'Choose the period (last month) and <b>Download</b> the PDF. If it is protected, the app tries the usual passwords for you.', 'Come back and tap <b>Pick a statement</b>.'] },
+  { id: 'yono', icon: '🏦', name: 'SBI savings (YONO)', log: 'bank:SBI', steps: ['Open <b>YONO SBI</b> → <b>Accounts</b> → tap your savings account.', 'Tap <b>Account statement</b> (or "Download statement"), choose <b>last month</b> or a date range.', 'Download as <b>PDF</b>. It is password-protected: when you pick it here, enter the password, or fill in your birth date and mobile digits and the usual formats are tried for you.', 'Come back and tap <b>Pick files</b>.'] },
+  { id: 'canara', icon: '🏦', name: 'Canara Bank (ai1)', log: 'bank:Canara Bank', steps: ['Open <b>Canara ai1</b> → <b>Accounts</b> → your account → <b>Statement</b>.', 'Choose the period (last month) and <b>Download</b> the PDF. If it is protected, the app tries the usual passwords for you.', 'Come back and tap <b>Pick files</b>.'] },
   { id: 'card', icon: '💳', name: 'SBI credit card bills', log: 'card:', steps: ['Open the <b>SBI Card</b> app → <b>Statements</b> → pick the month → <b>Download</b>. The same PDF also arrives by email each month.', 'It is password-protected; the password rule is printed in the statement email.', 'Pick it here. Do this for each card; the bill, due date and spends by category are read.'] },
   { id: 'epf', icon: '🏢', name: 'EPF passbook', log: 'epf:', steps: ['Open <b>UMANG</b> → EPFO → <b>View Passbook</b> → your member ID → <b>Download</b>. Or sign in at <b>passbook.epfindia.gov.in</b> and download the passbook PDF.', 'Pick it here. Every month\'s contribution is recorded separately.'] },
   { id: 'nps', icon: '🧓', name: 'NPS (Protean)', log: 'nps:', steps: ['Open the <b>NPS by Protean</b> app → <b>Transaction statement</b>, choose the period, download (or email) the PDF.', 'Pick it here. Value and each month\'s contribution are read.'] },
@@ -481,12 +483,94 @@ function newAccountName(p) {
   return `${p.insurer || 'Insurance'} policy${p.policyNo ? ` ${p.policyNo}` : ''}`;
 }
 
-function openStatement(fileName, parsed) {
-  stmt = { fileName, parsed, target: defaultTarget(parsed) };
-  pending = null;
-  pasted = null;
-  if (location.hash !== '#add') location.hash = '#add'; else render();
+// ---------- intake: any number of files, picked or shared from another app ----------
+// Files that read cleanly and belong to an account you already have are saved without asking.
+// Anything doubtful waits for you, one at a time, after the rest are done.
+let batch = null; // {files, review, saved: [], left: [], snap, facts}
+let pumping = false;
+const persisted = () => JSON.stringify(Object.fromEntries(Object.entries(state).filter(([k]) => !k.startsWith('_'))));
+const reviewing = () => !!(stmt || pending || pasted);
+
+function intake(files) {
+  if (!batch) batch = { files: [], review: [], saved: [], left: [], snap: persisted(), facts: null };
+  batch.files.push(...files);
+  return pump();
+}
+async function pump() {
+  if (pumping || !batch || reviewing()) return;
+  pumping = true;
+  try {
+    while (batch.files.length) {
+      const f = batch.files.shift();
+      toast(`Reading ${f.name}…`);
+      try { await readFile(f); } catch (e) { console.error(e); batch.left.push({ name: f.name, why: e.message || 'could not be read' }); }
+    }
+    while (batch.review.length) {
+      const r = batch.review.shift();
+      if (batch.saved.length) persist(); // what is already in stays in, even if the app is closed during a review
+      if (r.parsed && canAutoSave(r.parsed)) { storeStatement(r.fileName, r.parsed, defaultTarget(r.parsed)); continue; }
+      if (r.parsed) stmt = { fileName: r.fileName, parsed: r.parsed, target: defaultTarget(r.parsed) };
+      else { pending = r.pending; recomputePending(); if (pending.kind === 'holdings' && !pending.rows) lookUpSchemeCodes(pending); }
+      if (location.hash !== '#add') location.hash = '#add'; else render();
+      return scrollTo(0, 0);
+    }
+  } finally { pumping = false; }
+  finishBatch();
+}
+function finishBatch() {
+  const b = batch;
+  if (b.saved.length) persist();
+  batch = null;
+  if (!b.saved.length && !b.left.length) return render();
+  state._result = { saved: b.saved, left: b.left, snap: b.saved.length ? b.snap : null };
+  if (location.hash && location.hash !== '#dashboard') location.hash = '#dashboard'; else render();
   scrollTo(0, 0);
+}
+/** Safe to save unseen: known account, no warnings, and the figures inside the file agree with each other. */
+function canAutoSave(p) {
+  if (p.warnings?.length) return false;
+  const t = stmtTargets(p), known = t.some((x) => x.match);
+  if (p.kind === 'bank') return known && !!p.current && p.txns.length > 1 && p.consistency >= 0.99;
+  if (p.kind === 'card') return known && p.summary.bill != null && !!p.summary.dueDate && p.txns.length > 0;
+  if (p.kind === 'epf' || p.kind === 'nps') return !!p.current && (known || t.length === 1);
+  return p.kind === 'insurance' && known;
+}
+function openStatement(fileName, parsed) {
+  if (canAutoSave(parsed)) storeStatement(fileName, parsed, defaultTarget(parsed));
+  else batch.review.push({ fileName, parsed });
+}
+function openHoldings(p) {
+  pending = p; recomputePending(); pending = null;
+  const sure = p.kind === 'holdings' && p.plan.length && p.plan.every((r) => r.action === 'update' && r.item.units > 0 && r.item.price > 0) && new Set(p.plan.map((r) => r.match)).size === p.plan.length;
+  if (!sure) return batch.review.push({ pending: p });
+  I.applyImport(state, p.plan, p.kind, uid);
+  batch.saved.push(`${p.source || 'Holdings'}: ${plural(p.plan.length, 'holding')} updated`);
+}
+function undoBatch() {
+  const snap = state._result?.snap;
+  if (!snap) return;
+  state = Store.importJson(snap); Store.save(state); render(); toast('Undone.');
+}
+function resultHtml() {
+  const r = state._result;
+  if (!r) return '';
+  return `<div class="card" id="intake-result"><h2>${r.saved.length ? `Added ${plural(r.saved.length, 'file')}` : 'Nothing added'}</h2>
+    <ul class="list">${r.saved.map((x) => `<li><span>✓</span><div class="grow">${esc(x)}</div></li>`).join('')}${r.left.map((x) => `<li><div class="grow"><b>${esc(x.name)}</b><div class="small neg">Not added: ${esc(x.why)}</div></div></li>`).join('')}</ul>
+    ${r.left.length ? '<a class="btn" href="#add">Try again</a> ' : ''}${r.snap ? '<button class="btn" data-action="intake-undo">Undo</button> ' : ''}<button class="btn" data-action="intake-done">OK</button></div>`;
+}
+
+/** Files or text sent here with the phone's Share button (the service worker leaves them in a private cache). */
+async function openShared() {
+  if (!('caches' in window)) return;
+  const box = await caches.open('wealth-os-inbox'), keys = await box.keys(), files = [];
+  let text = '';
+  for (const k of keys) {
+    const res = await box.match(k), name = decodeURIComponent(res.headers.get('x-name') || '');
+    if (name) files.push(new File([await res.blob()], name, { type: res.headers.get('content-type') || '' })); else text = await res.text();
+    await box.delete(k);
+  }
+  if (files.length) return intake(files);
+  if (text) readPaste(text);
 }
 
 function stmtSummaryHtml(p) {
@@ -586,8 +670,12 @@ function updateAccountFrom(key, p, share = 1) {
 const scaleMonths = (months, k) => Object.fromEntries(Object.entries(months).map(([m, x]) => [m, Object.fromEntries(Object.entries(x).map(([f, v]) => [f, typeof v === 'number' ? Math.round(v * k * 100) / 100 : v]))]));
 
 function saveStatement() {
-  const p = stmt.parsed;
-  let key = stmt.target;
+  const { fileName, parsed, target } = stmt;
+  stmt = null;
+  storeStatement(fileName, parsed, target);
+  pump();
+}
+function storeStatement(fileName, p, key) {
   if (key === 'new') key = createAccountFor(p);
   p.itemised = !!p.txns?.length;
   let months;
@@ -608,9 +696,9 @@ function saveStatement() {
   const n = months?.length || 0;
   if (n) state._month = nT ? p.txns.map((t) => t.date.slice(0, 7)).sort().pop() : [...months].sort().pop();
   state._cat = ''; state._q = '';
-  stmt = null;
-  persist(); location.hash = nT ? '#monthly' : '#holdings'; scrollTo(0, 0);
-  toast(nT ? `${plural(nT, 'transaction')} saved.` : 'Saved.');
+  (state.settings.stmtOn ||= {})[key] = todayIso();
+  const who = key === 'nps:all' ? 'NPS' : L.accounts(state).find((x) => x.key === key)?.name || fileName;
+  batch.saved.push(`${who}${n ? `, ${[...months].sort().map((m) => L.monthLabel(m)).slice(-3).join(', ')}` : ''}${nT ? `: ${plural(nT, 'transaction')}` : ''}`);
 }
 
 async function readXlsLike(file) {
@@ -748,9 +836,10 @@ pages.add = () => {
     <label class="field"><span>Paid from</span><select name="acct">${accts.map(([k, l]) => `<option value="${k}" ${k === last ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
     <button class="btn primary big" type="submit">Save</button>
   </form>
-  <div class="card"><h2>Pick a statement</h2>
-    <p class="muted small">Bank or card PDF, with or without a password. Also EPF, NPS, SBI Life, LIC and Groww files.</p>
-    <label class="btn big block">Pick a file<input type="file" accept=".pdf,.xlsx,.xls,.csv,.json,application/pdf" data-importfile hidden></label>
+  <div class="card"><h2>Add statements</h2>
+    <p class="muted small">Pick all your PDFs together: bank, card, EPF, NPS, insurance, Groww. Ones from accounts you already have are saved by themselves.</p>
+    <label class="btn big block">Pick files<input type="file" accept=".pdf,.xlsx,.xls,.csv,.json,application/pdf" data-importfile multiple hidden></label>
+    ${/Android/i.test(navigator.userAgent) ? '<p class="small"><b>Quicker:</b> open the statement in Gmail or Files, tap <b>Share</b> and choose <b>Wealth OS</b>. The app must be on your home screen.</p>' : ''}
     <details class="small"><summary>Where to download each one</summary><ul class="list sources">${APP_SOURCES.map((src) => `<li><details><summary><span class="ico" aria-hidden="true">${src.icon}</span><span class="grow"><b>${src.name}</b></span></summary><ol class="small">${src.steps.map((s) => `<li>${s}</li>`).join('')}</ol></details></li>`).join('')}</ul></details></div>
   <div class="card" id="paste-card"><h2>Paste bank SMS or statement text</h2>
     <p class="muted small">Use this if a PDF won't read. Copy your bank messages, or open the PDF, select everything and copy.</p>
@@ -798,8 +887,8 @@ function saveSpend(form) {
   state.settings.payFrom = d.acct; state._month = d.date.slice(0, 7);
   persist(); render(); toast(`${money(Math.abs(amount))} saved under ${state.txns[state.txns.length - 1].cat}.`);
 }
-function readPaste() {
-  const items = M.parsePasted($('#paste-text').value, todayIso()).items;
+function readPaste(text = $('#paste-text').value) {
+  const items = M.parsePasted(text, todayIso()).items;
   if (!items.length) return toast('No transactions found in that text.');
   pasted = { items, to: {} };
   for (const t of items) pasted.to[t.last] ??= matchAccount(t.last, !!t.card);
@@ -1198,33 +1287,25 @@ function recomputePending() {
   p.plan.forEach((r) => { r.selected = r.action !== 'skip'; });
 }
 
-async function handleImportFile(file) {
+async function readFile(file) {
   const name = file.name.toLowerCase();
-  try {
-    if (name.endsWith('.pdf') || file.type === 'application/pdf') return await handlePdf(file);
-    if (name.endsWith('.json')) {
-      const json = JSON.parse(await file.text());
-      if (json.profile && json.holdings) {
-        if (!confirm('This is a Wealth OS backup. Restore it and replace everything in this browser?')) return;
-        state = Store.importJson(JSON.stringify(json)); persist(); render(); return toast('Backup restored.');
-      }
-      pending = { fileName: file.name, kind: 'holdings', parsed: I.parseCasparser(json) };
-      pending.source = pending.parsed.source;
-    } else {
-      const rows = name.endsWith('.xlsx') ? await I.readXlsx(await file.arrayBuffer()) : name.endsWith('.xls') ? await readXlsLike(file) : I.parseCsv(await file.text());
-      if (!rows.length) throw new Error('The file looks empty.');
-      const st = St.parseStatementRows(rows, file.name);
-      if (st && st.txns.length) return openStatement(file.name, st);
-      const det = I.detectTableKind(rows);
-      pending = { fileName: file.name, source: guessSource(file.name), rows, ...det };
+  if (name.endsWith('.pdf') || file.type === 'application/pdf') return handlePdf(file);
+  if (/^(image|video|audio)\//.test(file.type) || !/\.(json|csv|tsv|txt|xlsx?)$/.test(name)) throw new Error('only PDF, Excel and CSV files can be read, not photos or screenshots');
+  if (name.endsWith('.json')) {
+    const json = JSON.parse(await file.text());
+    if (json.profile && json.holdings) {
+      if (!confirm('This is a Wealth OS backup. Restore it and replace everything in this browser?')) return;
+      state = Store.importJson(JSON.stringify(json)); batch.saved.push('Backup restored');
+      return;
     }
-    recomputePending();
-    render();
-    $('#import-preview')?.scrollIntoView({ behavior: 'smooth' });
-  } catch (e) {
-    console.error(e);
-    alert(`Could not read ${file.name}: ${e.message}`);
+    const parsed = I.parseCasparser(json);
+    return openHoldings({ fileName: file.name, kind: 'holdings', parsed, source: parsed.source });
   }
+  const rows = name.endsWith('.xlsx') ? await I.readXlsx(await file.arrayBuffer()) : name.endsWith('.xls') ? await readXlsLike(file) : I.parseCsv(await file.text());
+  if (!rows.length) throw new Error('the file looks empty');
+  const st = St.parseStatementRows(rows, file.name);
+  if (st && st.txns.length) return openStatement(file.name, st);
+  openHoldings({ fileName: file.name, source: guessSource(file.name), rows, ...I.detectTableKind(rows) });
 }
 
 // ---------- CAS PDF, read on the device (no laptop, no upload) ----------
@@ -1272,15 +1353,17 @@ async function handlePdf(file) {
     try { return await openPdf(pdfjs, bytes.slice(), password); } // PDF.js takes ownership of the buffer it gets
     catch (e) { if (e.code === 'PASSWORD_NEEDED' || e.code === 'PASSWORD_WRONG') return null; throw e; }
   };
-  toast('Reading statement…');
   let opened = await tryOpen(undefined);
   const tried = new Set();
   for (const pw of savedPasswords()) { if (opened) break; tried.add(pw); opened = await tryOpen(pw); }
+  // details typed for an earlier file in this batch are tried before asking again
+  if (batch.facts) for (const pw of candidatePasswords(batch.facts)) { if (opened || tried.has(pw)) continue; tried.add(pw); opened = await tryOpen(pw); if (opened && batch.remember) rememberPassword(pw); }
   let values = {}, note = '';
   while (!opened) {
     const ans = await askPassword(file.name, note, values);
-    if (!ans) return;
+    if (!ans) { batch.left.push({ name: file.name, why: 'it needs its password' }); return; }
     values = { ...ans.values, pw: '' };
+    batch.facts = ans.facts; batch.remember = ans.remember;
     const list = [ans.pw, ...candidatePasswords(ans.facts)].filter((x, i, a) => x && a.indexOf(x) === i && !tried.has(x));
     toast(list.length > 1 ? `Trying ${list.length} password formats…` : 'Opening…');
     for (const pw of list) {
@@ -1293,13 +1376,8 @@ async function handlePdf(file) {
   const parsed = St.parseStatementPages(opened.pages);
   if (parsed.kind !== 'cas') return openStatement(file.name, parsed);
   const json = casFromPages(opened.pages, opened.sample);
-  stmt = null;
-  pending = { fileName: file.name, kind: 'holdings', parsed: I.parseCasparser(json) };
-  pending.source = pending.parsed.source;
-  recomputePending();
-  render();
-  $('#import-preview')?.scrollIntoView({ behavior: 'smooth' });
-  lookUpSchemeCodes(pending);
+  const cas = I.parseCasparser(json);
+  openHoldings({ fileName: file.name, kind: 'holdings', parsed: cas, source: cas.source });
 }
 
 /** AMFI codes turn on live NAV refresh. The statement has ISINs; mfapi.in maps them (best effort, needs internet). */
@@ -1362,7 +1440,7 @@ function previewHtml() {
 pages.import = () => {
   const ages = T.statementAges(state, today());
   const ago = (d) => (d ? `last imported ${fmtDate(d)}` : 'not imported yet');
-  const pick = (label) => `<label class="btn primary">${label}<input type="file" accept=".pdf,.json,.csv,.xlsx,.xls,application/pdf,application/json,text/csv" data-importfile hidden></label>`;
+  const pick = (label) => `<label class="btn primary">${label}<input type="file" accept=".pdf,.json,.csv,.xlsx,.xls,application/pdf,application/json,text/csv" data-importfile multiple hidden></label>`;
   const source = (icon, title, sub, help, label) => `<div class="card source"><div class="row-between"><div><span class="ico" aria-hidden="true">${icon}</span> <b>${title}</b><div class="muted small">${sub}</div></div>${pick(label)}</div>
     <details class="small"><summary>How to get this file</summary><ol>${help.map((x) => `<li>${x}</li>`).join('')}</ol></details></div>`;
   return `
@@ -1576,7 +1654,9 @@ const actions = {
     if (h.premiumDue) { const d = F.parseDate(h.premiumDue); d.setMonth(d.getMonth() + (+h.premiumFreq || 12)); h.premiumDue = F.isoDate(d); }
     persist(); render(); toast('Premium recorded. Update the fund value when the next statement arrives.');
   },
-  'import-cancel': () => { pending = null; render(); },
+  'intake-undo': () => undoBatch(),
+  'intake-done': () => { state._result = null; render(); },
+  'import-cancel': () => { pending = null; render(); pump(); },
   'edit-profile': async () => {
     const v = await openForm('About you', profileFields(), state.profile, { okLabel: 'Save' });
     if (!v) return;
@@ -1635,18 +1715,19 @@ const actions = {
   'set-limits': () => setLimits(),
   'paste-read': () => readPaste(),
   'paste-save': () => savePaste(),
-  'paste-cancel': () => { pasted = null; render(); },
-  'to-paste': () => { stmt = null; render(); $('#paste-card').scrollIntoView(); $('#paste-text').focus(); },
+  'paste-cancel': () => { pasted = null; render(); pump(); },
+  'to-paste': () => { stmt = null; if (batch?.saved.length) persist(); batch = null; render(); $('#paste-card').scrollIntoView(); $('#paste-text').focus(); },
   'stmt-save': () => saveStatement(),
-  'stmt-cancel': () => { stmt = null; render(); },
+  'stmt-cancel': () => { stmt = null; render(); pump(); },
   'stmt-copy': async () => { const t = $('#stmt-sample')?.textContent || ''; try { await navigator.clipboard.writeText(t); toast('Copied.'); } catch { const r = document.createRange(); r.selectNodeContents($('#stmt-sample')); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Selected. Press copy.'); } },
   'month-step': (el) => { const ms = L.ledgerMonths(state, todayIso()); state._month = ms[Math.max(0, Math.min(ms.length - 1, ms.indexOf(shownMonth()) + +el.dataset.dir))]; state._cat = ''; state._allTxns = false; render(); },
   'import-apply': () => {
     const r = I.applyImport(state, pending.plan, pending.kind, uid);
     const what = pending.kind === 'trades' ? 'trades' : 'holdings';
-    pending = null; persist(); render();
-    if (location.hash === '#add') scrollTo(0, 0);
-    toast(`Imported: ${r.added} new, ${r.updated} updated ${what}.`);
+    const src = pending.source || 'Import';
+    pending = null;
+    batch.saved.push(`${src}: ${r.added} new, ${r.updated} updated ${what}`);
+    pump();
   },
   'preset-alloc': () => {
     const presets = {
@@ -1677,8 +1758,8 @@ document.addEventListener('dragover', (e) => { if (e.target.closest?.('[data-dro
 document.addEventListener('drop', (e) => {
   if (!e.target.closest?.('[data-dropzone]')) return;
   e.preventDefault();
-  const f = e.dataTransfer.files[0];
-  if (f) handleImportFile(f);
+  const fs = [...e.dataTransfer.files];
+  if (fs.length) intake(fs);
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'mf-q') mfSearch(); });
 
@@ -1697,7 +1778,7 @@ document.addEventListener('change', (e) => {
     if (!file) return;
     file.text().then((txt) => { try { state = Store.importJson(txt); persist(); render(); toast('Backup restored.'); } catch (err) { alert(err.message); } });
   }
-  else if (t.matches('[data-importfile]')) { if (t.files[0]) handleImportFile(t.files[0]); t.value = ''; }
+  else if (t.matches('[data-importfile]')) { const fs = [...t.files]; t.value = ''; if (fs.length) intake(fs); }
   else if (t.matches('[data-importkind]') && pending) { pending.kind = t.value; const spec = t.value === 'trades' ? I.TRADE_COLUMNS : I.HOLDING_COLUMNS; pending.headerIdx = I.findHeaderRow(pending.rows, spec); pending.mapping = I.detectColumns(pending.rows[pending.headerIdx].map(String), spec); recomputePending(); render(); }
   else if (t.matches('[data-headerrow]') && pending) { pending.headerIdx = Math.max(0, Math.min(pending.rows.length - 1, +t.value - 1)); pending.mapping = I.detectColumns(pending.rows[pending.headerIdx].map(String), pending.kind === 'trades' ? I.TRADE_COLUMNS : I.HOLDING_COLUMNS); recomputePending(); render(); }
   else if (t.matches('[data-importsource]') && pending) { pending.source = t.value; recomputePending(); render(); }
@@ -1734,6 +1815,7 @@ function render() {
 addEventListener('hashchange', () => { hideTip(); $('#nav').classList.remove('open'); state._lessonId = null; if (location.hash !== '#setup') state._setupStep = undefined; render(); main.focus({ preventScroll: true }); scrollTo(0, 0); });
 
 render();
+openShared().catch((e) => console.warn('Shared files could not be opened', e));
 notifyIfDue();
 // fund prices refresh by themselves once a day when the app is opened online
 if (navigator.onLine !== false && state.settings.navCheckedOn !== todayIso()) refreshNavs(true);
@@ -1744,7 +1826,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   // a new version took over: reload onto it, unless something is half-entered
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadOne) return;
-    const busy = stmt || pending || pasted || $('#modal').open || [...document.querySelectorAll('#spend-form input:not([type=radio]):not([type=date]), textarea')].some((x) => x.value);
+    const busy = batch || reviewing() || $('#modal').open || [...document.querySelectorAll('#spend-form input:not([type=radio]):not([type=date]), textarea')].some((x) => x.value);
     if (busy) toast('A new version is ready. Reopen the app to get it.'); else location.reload();
   });
 }

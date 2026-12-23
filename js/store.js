@@ -182,6 +182,12 @@ export function buildIcs(state) {
       alarmDays: 3,
     }));
   }
+  if (state.txns?.some((t) => t.src === 'stmt')) events.push(event({
+    id: 'statements',
+    title: "Add last month's statements to Wealth OS",
+    description: 'Share the bank and card PDFs to Wealth OS, or pick them all together under Add.',
+    start: new Date(today.getFullYear(), today.getMonth(), 3), day: 3, alarmDays: 0,
+  }));
   return new Blob(
     ['BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Wealth OS//EN\r\nCALSCALE:GREGORIAN\r\n' + events.join('\r\n') + '\r\nEND:VCALENDAR\r\n'],
     { type: 'text/calendar' },

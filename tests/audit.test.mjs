@@ -49,3 +49,12 @@ test('income and spending are learnt from full months; typed figures win', () =>
 test('a skipped statement month is pointed out', () => {
   assert.ok(ids(base([['2026-10-05', 'SWIGGY', -300], ['2026-12-05', 'SWIGGY', -310]]), T).includes('gap'));
 });
+import { missingStatements } from '../js/tasks.js';
+test('says exactly which accounts still need last month\'s statement', () => {
+  const s = base([['2026-11-05', 'SWIGGY', -300]]);
+  s.holdings.push({ id: 'other', name: 'Canara', type: 'cash', value: 1, txns: [] });
+  assert.deepEqual(missingStatements(s, T).names, [], 'November is in; Canara never had one');
+  assert.deepEqual(missingStatements(s, '2027-01-03'), { month: '2026-12', names: ['SBI'] });
+  s.settings.stmtOn = { 'h:b': '2026-11-10' };
+  assert.deepEqual(missingStatements(s, T).names, ['SBI'], 'taken mid-month, so November is incomplete');
+});
