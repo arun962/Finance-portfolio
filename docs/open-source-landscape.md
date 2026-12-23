@@ -11,7 +11,7 @@ I looked at the main open-source personal-finance projects (GitHub figures as of
 | [codereverser/folioman](https://github.com/codereverser/folioman) | Indian mutual-fund portfolio manager built on casparser. | ~70 | AGPL-3.0 | Older/smaller; casparser itself is the useful part. |
 | [firefly-iii/firefly-iii](https://github.com/firefly-iii/firefly-iii) | Self-hosted budgeting/expense manager (PHP). Rules, budgets, bills, reports. | ~25k | AGPL-3.0 | Best for **expense tracking and budgets**, not investments. |
 | [actualbudget/actual](https://github.com/actualbudget/actual) | Local-first envelope budgeting. | — | MIT | Great if you want **zero-based budgeting**. |
-| mfapi.in (public API) | Free JSON API of AMFI mutual-fund NAVs and history. | — | — | Used by Wealth OS for live NAVs and fund search. |
+| mfapi.in (public API) | Free JSON API of AMFI mutual-fund NAVs and history. | — | — | No longer used: asking it for a price reveals which fund you hold. |
 
 ## Why Wealth OS is its own small app instead of one of these
 

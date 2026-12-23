@@ -14,7 +14,7 @@ A private, local-first wealth dashboard for an Indian investor: portfolio tracke
 | **Hands-off statements** | Pick all the month's files together, or on Android share them from Gmail or Files straight to the installed app. Files that match a known account and add up are saved without review (with Undo); anything doubtful is shown first. Home names the accounts still missing last month's statement. |
 | **Balances** | Anything without a statement (PPF, FD, RD, loans) is a typed figure. Fund prices refresh once a day. |
 | **Month by month** | Every month on its own, never summed: net worth at month end, what you put in vs growth, money in, spending by category (bank + cards, excluding investments and card payments), saved %, card bills, and each account's figure. Importing a month again replaces it. A net-worth trend by month. |
-| **Investments** | Grouped (mutual funds, stocks, retirement, deposits, insurance, other) with group totals; tap a holding for units, price, invested, gain, yearly return (XIRR) and actions. Live NAVs and fund search through the free [mfapi.in](https://www.mfapi.in) API. Loans. |
+| **Investments** | Grouped (mutual funds, stocks, retirement, deposits, insurance, other) with group totals; tap a holding for units, price, invested, gain, yearly return (XIRR) and actions. Daily fund prices and fund search from AMFI's public list, matched on the phone. Loans. |
 | **Reminders** | Next 30 days, your SIPs with *Mark paid* (logs the instalment into its holding), and **Add to my calendar**: one .ics file with recurring events and alerts for every SIP, card due date and premium, for phone reminders when the app is closed. |
 | **Planner** | Goals with inflation (SIP needed vs your SIP), step-up SIP calculator, rebalancing plan (with optional new money), financial-independence number, emergency-fund months. |
 | **Credit cards** | "Which card should I swipe?" by category and date (reward rate + interest-free days), utilisation, fee-waiver tracking, best purchase day per card, due-date reminders. |
@@ -42,7 +42,7 @@ Click **load demo data** on the dashboard to explore, then **Settings → Erase 
 
 Everything works from a phone browser; no computer is needed. The quickest way is *Guided setup* (Home → Set up my accounts), which walks through each of these.
 
-1. **Mutual funds:** download the Groww mutual-fund holdings report (.xlsx) and pick it; or, if you ever have one, request a *Detailed* CAS from camsonline.com (CAMS+KFintech), download the PDF from the email, and pick it in *Guided setup* or *Import files*. Type the statement password; the PDF is decrypted and read on the device (PDF.js plus `js/caspdf.js`, a port of casparser's parser). Fund codes for live NAVs are looked up on mfapi.in by ISIN.
+1. **Mutual funds:** download the Groww mutual-fund holdings report (.xlsx) and pick it; or, if you ever have one, request a *Detailed* CAS from camsonline.com (CAMS+KFintech), download the PDF from the email, and pick it in *Guided setup* or *Import files*. Type the statement password; the PDF is decrypted and read on the device (PDF.js plus `js/caspdf.js`, a port of casparser's parser). Funds are matched to daily prices on the phone by ISIN.
 2. **Demat stocks:** your broker's holdings report (.xlsx/.csv, e.g. Groww), which also has average buy prices. (A casparser JSON of the CDSL/NSDL statement also works, if you have one; the depository PDF itself isn't read on the device yet.)
 3. **Trades:** your broker's order history / tradebook export.
 4. **Bank, cards, EPF, NPS, insurance:** these PDFs are password-protected and can only be exported as PDF, so the app opens them on the phone: type the password, or give your birth date / mobile digits / account number once and the usual formats are tried; the password that works can be remembered on that phone only (never in backups). Each month, download the statement from the app and pick it in *Add* (steps for YONO, Canara ai1, SBI Card, EPFO/UMANG, NPS by Protean, SBI Life Smart Care, LIC Digital are on that page). The parsers are in `js/statements.js`; months are stored in `js/ledger.js`. Layouts are modelled on typical downloads and tested on synthetic files, so tell the author about any misread.
@@ -71,6 +71,8 @@ js/caspdf.js          CAMS/KFintech CAS PDF reader (port of casparser's parser, 
 js/statements.js      Bank / card / EPF / NPS / insurance statement readers (PDF lines or spreadsheet rows)
 js/ledger.js          Month-by-month ledger and the Month by month calculations
 js/passwords.js       Statement-PDF password formats (SBI e-mail/YONO, Canara, card bills) tried from facts you type once
+js/navs.js            fund prices matched on the phone (tested)
+js/icons.js           icons (Lucide, ISC)
 js/audit.js           automatic checks and what is learnt from statements (tested)
 js/money.js           transactions, categories, limits, SMS / pasted text reader (tested)
 js/tasks.js           to-do list, guided-setup catalogue, monthly-update list (tested)
@@ -87,7 +89,7 @@ vendor/pdfjs/         PDF.js 6.5 (Mozilla, Apache-2.0), loaded only when you pic
 
 ## Privacy
 
-Everything is stored in `localStorage` in your browser. The only network calls are to `api.mfapi.in` for NAVs and fund search, and they send only a scheme code or search text. Export backups regularly (Settings): clearing browser data deletes it.
+Everything is stored in `localStorage` in your browser, unencrypted beyond the phone's own protection. The page's Content-Security-Policy makes the browser refuse connections to any other site. Fund prices come from `navs.json`, the full public AMFI list published with the site by a daily build (`tools/fetch-navs.mjs`), so nobody can tell which funds you hold. Export backups and keep them private.
 
 ## Disclaimer
 

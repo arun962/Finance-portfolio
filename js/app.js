@@ -8,6 +8,8 @@ import * as L from './ledger.js';
 import * as St from './statements.js';
 import * as M from './money.js';
 import * as A from './audit.js';
+import * as N from './navs.js';
+import { icon } from './icons.js';
 import { candidatePasswords, PASSWORD_RULES } from './passwords.js';
 import { summary, hasCost, holdingValue, holdingXirr, goalStatus, upcoming, insights } from './insights.js';
 
@@ -18,9 +20,13 @@ const main = $('#main');
 // ---------- helpers ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sym = () => (state.profile.currency === 'INR' ? '₹' : state.profile.currency + ' ');
-const money = (n, dp = 0) => (Number.isFinite(+n) ? `${+n < 0 ? '−' : ''}${sym()}${Math.abs(+n).toLocaleString('en-IN', { maximumFractionDigits: dp, minimumFractionDigits: dp })}` : '—');
+const hidden = () => state.settings.hideAmounts;
+const money = (n, dp = 0) => (hidden() && Number.isFinite(+n) ? '₹••••' : Number.isFinite(+n) ? `${+n < 0 ? '−' : ''}${sym()}${Math.abs(+n).toLocaleString('en-IN', { maximumFractionDigits: dp, minimumFractionDigits: dp })}` : '—');
+/** For sentences written elsewhere: masks the rupee figures in them while amounts are hidden. */
+const veil = (t) => (hidden() ? String(t).replace(/₹\s?[\d,.]*\d/g, '₹••••') : t);
 function short(n) {
   if (!Number.isFinite(+n)) return '—';
+  if (hidden()) return '₹••••';
   const a = Math.abs(n), s = n < 0 ? '−' : '';
   if (state.profile.currency === 'INR') {
     if (a >= 1e7) return `${s}₹${(a / 1e7).toFixed(2)} Cr`;
@@ -138,7 +144,7 @@ function stackBar(values, total) {
 
 function lineChart(points, { height = 200, empty = 'The net-worth trend appears after a few days of use (one snapshot per day).' } = {}) {
   if (points.length < 2) return `<div class="empty">${empty}</div>`;
-  const W = 640, H = height, L = 64, R = 12, T = 10, B = 26;
+  const W = Math.max(280, Math.min(640, innerWidth < 820 ? innerWidth - 66 : 640)), H = height, L = 58, R = 12, T = 10, B = 26;
   const xs = points.map((p) => F.parseDate(p.date).getTime());
   const ys = points.map((p) => p.netWorth);
   const x0 = Math.min(...xs), x1 = Math.max(...xs);
@@ -188,12 +194,28 @@ document.addEventListener('pointerout', (e) => {
   hideTip();
 });
 
+/** Money in and spending per month: grouped columns, tap or hover for figures, table underneath. */
+function flowChart(months) {
+  const rows = months.map((m) => { const v = L.monthView(state, m); return { m, in: v.moneyIn, out: v.spending }; });
+  const top = Math.max(...rows.flatMap((r) => [r.in, r.out]), 1), mag = 10 ** Math.floor(Math.log10(top / 3));
+  const step = [1, 2, 5, 10].map((k) => k * mag).find((k) => k * 3 >= top) || 10 * mag, max = step * Math.ceil(top / step);
+  const W = innerWidth < 820 ? Math.max(280, innerWidth - 66) : 520, H = 190, X = 46, B = 24, T = 8, band = (W - X) / rows.length, bw = Math.min(20, band * 0.3);
+  const y = (v) => T + (1 - v / max) * (H - T - B);
+  const ax = (v) => (hidden() ? '' : v >= 1e5 ? `${+(v / 1e5).toFixed(1)}L` : v >= 1000 ? `${+(v / 1000).toFixed(1)}K` : v);
+  const col = (x, v, c) => { const h = H - B - y(v), r = Math.min(4, h); return h > 0 ? `<path fill="var(${c})" d="M${x},${H - B}V${y(v) + r}q0,${-r} ${r},${-r}h${bw - 2 * r}q${r},0 ${r},${r}V${H - B}z"/>` : ''; };
+  const grid = Array.from({ length: Math.round(max / step) + 1 }, (_, i) => i * step).map((v) => `<line class="gridline" x1="${X}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text x="${X - 8}" y="${y(v) + 4}" text-anchor="end">${ax(v)}</text>`).join('');
+  return `<div class="legend"><span><i style="background:var(--series-1)"></i>Came in</span><span><i style="background:var(--series-2)"></i>Spent</span></div>
+    <div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Money in and spent by month"><g class="axis">${grid}${rows.map((r, i) => `<text x="${X + band * (i + 0.5)}" y="${H - 6}" text-anchor="middle">${L.monthLabel(r.m).split(' ')[0]}</text>`).join('')}</g>
+    ${rows.map((r, i) => { const c = X + band * (i + 0.5); return `${col(c - bw - 1, r.in, '--series-1')}${col(c + 1, r.out, '--series-2')}<rect class="colhit" x="${c - band / 2}" y="0" width="${band}" height="${H}" fill="transparent" data-tip="<b>${L.monthLabel(r.m)}</b><br>Came in ${money(r.in)}<br>Spent ${money(r.out)}"/>`; }).join('')}</svg></div>
+    <details class="small"><summary>Show as a table</summary><table><thead><tr><th>Month</th><th class="r">Came in</th><th class="r">Spent</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${L.monthLabel(r.m)}</td><td class="r">${money(r.in)}</td><td class="r">${money(r.out)}</td></tr>`).join('')}</tbody></table></details>`;
+}
+
 const meter = (frac, tipText = '', cls = '') => `<div class="meter ${cls}" ${tipText ? `data-tip="${esc(tipText)}"` : ''}><span style="width:${Math.max(0, Math.min(1, frac)) * 100}%"></span></div>`;
 const statusTag = (level) => `<span class="status ${level}"><span class="ink">${STATUS_LABEL[level]}</span></span>`;
 
 function insightList(items, limit = 99) {
   if (!items.length) return '<div class="empty">Nothing to flag. Nice.</div>';
-  return `<ul class="list">${items.slice(0, limit).map((i) => `<li><div style="width:92px;flex:none">${statusTag(i.level)}</div><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${esc(i.detail)}</div></div>${i.tab ? `<a class="btn small" href="#${i.tab}">Open</a>` : ''}</li>`).join('')}</ul>`;
+  return `<ul class="list">${items.slice(0, limit).map((i) => `<li><div style="width:92px;flex:none">${statusTag(i.level)}</div><div class="grow"><b>${esc(veil(i.title))}</b><div class="muted small">${esc(veil(i.detail))}</div></div>${i.tab ? `<a class="btn small" href="#${i.tab}">Open</a>` : ''}</li>`).join('')}</ul>`;
 }
 
 function upcomingButton(u) {
@@ -212,6 +234,9 @@ function upcomingList(items) {
 const pages = {};
 
 const greet = () => { const h = today().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
+const EMOJI = { '🏠': 'house', '🏢': 'building-2', '🏦': 'landmark', '💰': 'wallet', '💳': 'credit-card', '📈': 'chart-pie', '📊': 'trending-up', '🔁': 'repeat', '🔒': 'lock', '🛡️': 'umbrella', '🧓': 'piggy-bank', '🪙': 'coins', '🧾': 'receipt', '📄': 'file-text' };
+const chip = (n, cls = '') => `<span class="chip ${cls}">${icon(EMOJI[n] || n)}</span>`;
+const CAT_ICON = { 'Food & dining': 'utensils', Groceries: 'shopping-basket', Shopping: 'shopping-bag', 'Bills & recharges': 'receipt', 'Travel & fuel': 'fuel', 'Rent & housing': 'house', Health: 'heart-pulse', Entertainment: 'clapperboard', Insurance: 'umbrella', 'EMI & loans': 'landmark', 'Cash withdrawals': 'banknote', 'Transfers & UPI': 'arrow-left-right', Investments: 'trending-up', 'Card payments': 'credit-card', 'Own transfer': 'repeat', Income: 'wallet', Refunds: 'undo-2', 'Money in (other)': 'arrow-down-left' };
 const infoTip = (text) => `<button type="button" class="info" data-tip="${esc(text)}" aria-label="${esc(text)}">i</button>`;
 const LEVEL_WORD = { critical: 'Urgent', serious: 'Important', warning: 'Soon', info: 'To do', good: 'Done' };
 
@@ -227,7 +252,7 @@ function todoButton(t) {
 }
 function todoHtml(items) {
   if (!items.length) return '<div class="allclear">✓ You\'re all caught up. Nothing due in the next few days.</div>';
-  return `<ul class="list todo">${items.map((t) => `<li><span class="dot ${t.level}" title="${LEVEL_WORD[t.level]}"></span><div class="grow"><b>${esc(t.title)}</b><div class="muted small">${esc(t.detail)}</div></div>${todoButton(t)}</li>`).join('')}</ul>`;
+  return `<ul class="list todo">${items.map((t) => `<li><span class="dot ${t.level}" title="${LEVEL_WORD[t.level]}"></span><div class="grow"><b>${esc(veil(t.title))}</b><div class="muted small">${esc(veil(t.detail))}</div></div>${todoButton(t)}</li>`).join('')}</ul>`;
 }
 
 function allocationMini(S) {
@@ -256,42 +281,56 @@ pages.dashboard = () => {
   const hist = state.history.slice(-365);
   const lesson = lessonForToday(state.learning.completed);
   const chk = A.audit(state, todayIso());
-  const mv = L.monthView(state, todayIso().slice(0, 7));
-  const recent = [...state.txns].sort((x, y) => (x.date < y.date ? 1 : -1)).slice(0, 4);
+  const now = todayIso().slice(0, 7);
+  const flows = L.ledgerMonths(state, todayIso()).filter(monthHasFlows);
+  const m = flows.includes(now) ? now : flows[flows.length - 1] || now;
+  const mv = L.monthView(state, m), prev = L.monthView(state, L.prevMonth(m)), nw = L.monthView(state, now);
+  const recent = [...state.txns].sort((x, y) => (x.date < y.date ? 1 : -1)).slice(0, 5);
   const gainPct = S.invested ? (S.gain / S.invested) * 100 : NaN;
+  const bill = upcoming(state, 45).find((u) => u.kind === 'card');
+  const diff = mv.spending - prev.spending;
+  const tile = (href, ic, label, value, sub) => `<a class="kpi card" href="#${href}">${chip(ic)}<span class="label">${label}</span><b class="value">${value}</b><span class="sub">${sub}</span></a>`;
+  const own = Object.keys(ASSET_CLASSES).filter((k) => S.byClass[k] > 0), ownTotal = own.reduce((x, k) => x + S.byClass[k], 0);
+  const top = mv.spendCats.slice(0, 5), topMax = Math.max(1, ...top.map(([, x]) => x));
+  const mon = L.monthLabel(m).split(' ')[0];
   return `
-  <div class="page-head"><div><h1>${greet()}${name}</h1><div class="muted">${fmtDate(todayIso())}</div></div>
-    <div class="toolbar desktop-only"><a class="btn primary" href="#add">＋ Add</a></div></div>
-  <div class="card hero">
-    <div class="label">Net worth ${infoTip('Everything you own minus what you owe (loans and card balances).')}</div>
+  <div class="page-head home-head"><div><h1>${greet()}${name}</h1><div class="muted">${F.parseDate(todayIso()).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</div></div>
+    <a class="btn primary desktop-only" href="#add">Add</a></div>
+  <div class="dash">
+  <section class="card hero" aria-label="Net worth">
+    <div class="row-between"><span class="label">Net worth</span><button class="iconbtn" data-action="hide-amounts" aria-label="${hidden() ? 'Show amounts' : 'Hide amounts'}" aria-pressed="${!!hidden()}">${icon(hidden() ? 'eye-off' : 'eye')}</button></div>
     <div class="big">${short(S.netWorth)}</div>
-    <div class="hero-row">
-      <div><div class="label">Invested</div><b>${short(S.invested)}</b></div>
-      <div><div class="label">Gain</div><b class="${signCls(S.gain)}">${short(S.gain)}${Number.isFinite(gainPct) ? ` <span class="small">(${pct(gainPct)})</span>` : ''}</b></div>
-      ${Number.isFinite(S.portfolioXirr) ? `<div><div class="label">Yearly return ${infoTip('XIRR: your return per year, counting when each rupee went in. Compare it with an FD rate (about 7%).')}</div><b>${pct(S.portfolioXirr)}</b></div>` : `<div><div class="label">In the bank</div><b>${short(S.byClass.cash)}</b></div>`}
-    </div>
-    ${allocationMini(S)}
-  </div>
+    <div class="delta">${nw.change ? `${nw.change > 0 ? '▲' : '▼'} ${short(Math.abs(nw.change))} ${nw.change > 0 ? 'up' : 'down'} on last month` : 'What you own minus what you owe'}</div>
+    <div class="hero-row"><div><small>Investments</small><b>${short(S.assets - S.byClass.cash)}</b></div><div><small>In the bank</small><b>${short(S.byClass.cash)}</b></div><div><small>You owe</small><b>${short(S.loans + S.cardDebt)}</b></div></div>
+  </section>
   ${resultHtml()}
-  <div class="card"><h2>${todos.length ? `${todos.length} thing${todos.length > 1 ? 's' : ''} need${todos.length > 1 ? '' : 's'} you` : 'Nothing needs you'}</h2>
+  <section class="tiles4">
+    ${tile('monthly', 'shopping-bag', `Spent in ${mon}`, flows.length ? short(mv.spending) : '—', flows.length ? (prev.spending ? `${short(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than ${L.monthLabel(L.prevMonth(m)).split(' ')[0]}` : `${short(mv.moneyIn)} came in`) : 'Add a statement')}
+    ${tile('monthly', 'piggy-bank', `Left over in ${mon}`, flows.length ? short(mv.moneyIn - mv.spending - mv.invested) : '—', flows.length ? `after ${short(mv.invested)} invested` : 'Add a statement')}
+    ${tile('holdings', 'trending-up', 'Investment gain', S.invested ? `<span class="${signCls(S.gain)}">${short(S.gain)}</span>` : '—', S.invested ? `${Number.isFinite(S.portfolioXirr) ? `${pct(S.portfolioXirr)} a year` : `${pct(gainPct)} on ${short(S.invested)}`}` : 'Add investments')}
+    ${tile('cards', 'credit-card', 'Next card bill', bill ? short(bill.amount) : state.cards.length ? 'All paid' : '—', bill ? `due ${F.parseDate(bill.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : state.cards.length ? 'nothing due' : 'Add a card bill')}
+  </section>
+  <section class="card needs"><h2>${todos.length ? `Needs you <span class="count">${todos.length}</span>` : 'Nothing needs you'}</h2>
     ${todos.length ? todoHtml(todos) : ''}
-    ${chk.count ? `<details class="small checked"><summary>Checked ${plural(chk.count, 'transaction')}, ${fmtDate(chk.from)} to ${fmtDate(chk.to)}</summary><ul>${chk.passed.map((x) => `<li>✓ ${esc(x)}</li>`).join('')}</ul></details>` : '<p class="muted small">Add a bank or card statement and the app checks it for double charges, fees, missed SIPs and unpaid bills.</p>'}</div>
-  <div class="card"><div class="row-between"><h2>${L.monthLabel(todayIso().slice(0, 7), true)}</h2><a class="btn small" href="#monthly">See all</a></div>
-    <div class="hero-row"><div><small>Came in</small><b>${money(mv.moneyIn)}</b></div><div><small>Spent</small><b>${money(mv.spending)}</b></div><div><small>Invested</small><b>${money(mv.invested)}</b></div></div>
-    ${recent.length ? `<ul class="txns">${recent.map(txnRow).join('')}</ul>` : ''}
-    <a class="btn primary big block" href="#add">＋ Add a spend or statement</a></div>
-
-  ${state.setup?.have?.length && prog.next && prog.total ? `<div class="card"><div class="row-between"><div><b>Setup: ${prog.done} of ${prog.total} accounts added</b><div class="muted small">Next: ${esc(prog.next.label)}</div></div><a class="btn small" href="#setup">Continue</a></div>${meter(prog.done / prog.total)}</div>` : ''}
-  ${later.length ? `<div class="card"><h2>Coming up</h2>${upcomingList(later)}</div>` : ''}
-  ${state.goals.length ? `<div class="card"><h2>Goals</h2>${state.goals.map((g) => { const st = goalStatus(g); return `<div style="margin-bottom:10px"><div class="small"><b>${esc(g.name)}</b> <span class="muted">· ${short(st.future)} by ${g.targetYear} · ${pct(st.pct * 100, 0)} on track</span></div>${meter(st.pct, `Projected ${short(st.projected)} of ${short(st.future)}`, st.pct < 0.8 ? 'warn' : '')}</div>`; }).join('')}<a class="btn small" href="#planner">Plan goals</a></div>` : ''}
-  <div class="card lesson-mini"><div class="row-between"><div><div class="label">Today's 5-minute lesson · ${esc(lesson.cat)}</div><b>${esc(lesson.title)}</b></div><a class="btn small" href="#learn">Read</a></div></div>
-  ${hist.length >= 2 ? `<div class="card"><h2>Net worth over time</h2>${lineChart(hist, { height: 170 })}</div>` : ''}
-  <details class="card more"><summary><b>All suggestions &amp; allocation details</b></summary>
+    ${chk.count ? `<details class="small checked"><summary>${icon('circle-check')} ${plural(chk.count, 'transaction')} checked</summary><p class="muted">${fmtDate(chk.from)} to ${fmtDate(chk.to)}</p><ul>${chk.passed.map((x) => `<li>✓ ${esc(veil(x))}</li>`).join('')}</ul></details>` : '<p class="muted small">Add a bank or card statement and the app checks it for double charges, fees, missed SIPs and unpaid bills.</p>'}</section>
+  ${flows.length ? `<section class="card"><div class="row-between"><h2>Money in and out</h2><a class="more-link" href="#monthly">Details</a></div>${flowChart(flows.slice(-6))}</section>` : ''}
+  ${top.length ? `<section class="card"><div class="row-between"><h2>Where it went in ${mon}</h2><a class="more-link" href="#monthly">All</a></div>
+    <ul class="bars">${top.map(([k, x]) => `<li class="catbar">${chip(CAT_ICON[k] || 'circle-ellipsis')}<div class="grow"><span class="bar-head"><span>${esc(k)}</span><b>${money(x)}</b></span>${meter(x / topMax)}</div></li>`).join('')}</ul></section>` : ''}
+  ${ownTotal ? `<section class="card"><div class="row-between"><h2>What you own</h2><a class="more-link" href="#holdings">Details</a></div>${stackBar(S.byClass, ownTotal)}
+    <ul class="own">${own.map((k) => `<li><i class="sw" style="background:${classColor(k)}"></i><span class="grow">${esc(ASSET_CLASSES[k])}</span><span class="muted">${pct((S.byClass[k] / ownTotal) * 100, 0)}</span><b>${short(S.byClass[k])}</b></li>`).join('')}</ul></section>` : ''}
+  ${recent.length ? `<section class="card"><div class="row-between"><h2>Latest transactions</h2><a class="more-link" href="#monthly">All</a></div><ul class="txns">${recent.map(txnRow).join('')}</ul></section>` : ''}
+  ${state.setup?.have?.length && prog.next && prog.total ? `<section class="card"><div class="row-between"><div><b>${prog.done} of ${prog.total} accounts added</b><div class="muted small">Next: ${esc(prog.next.label)}</div></div><a class="btn small" href="#setup">Continue</a></div>${meter(prog.done / prog.total)}</section>` : ''}
+  ${later.length ? `<section class="card"><h2>Coming up</h2>${upcomingList(later)}</section>` : ''}
+  ${state.goals.length ? `<section class="card"><div class="row-between"><h2>Goals</h2><a class="more-link" href="#planner">Plan</a></div>${state.goals.map((g) => { const st = goalStatus(g); return `<div style="margin-bottom:12px"><div class="bar-head small"><span><b>${esc(g.name)}</b> <span class="muted">by ${g.targetYear}</span></span><b>${pct(st.pct * 100, 0)}</b></div>${meter(st.pct, `Projected ${short(st.projected)} of ${short(st.future)}`, st.pct < 0.8 ? 'warn' : '')}</div>`; }).join('')}</section>` : ''}
+  ${hist.length >= 2 ? `<section class="card"><h2>Net worth over time</h2>${lineChart(hist, { height: 180 })}</section>` : ''}
+  <section class="card lesson-mini">${chip('book-open')}<div class="grow"><b>${esc(lesson.title)}</b><div class="muted small">Today's 5-minute lesson</div></div><a class="btn small" href="#learn">Read</a></section>
+  </div>
+  <details class="card more"><summary><b>Suggestions and target mix</b></summary>
     <div style="margin-top:12px">${insightList(insights(state), 20)}</div>
     <h3 style="margin-top:16px">Your mix vs your target ${infoTip('Target mix is set in Settings. Drift of a few points is fine; rebalance once a year.')}</h3>
     ${allocTable(S)}
   </details>
-  <p class="disclaimer">Wealth OS gives educational, rule-based suggestions, not personalised investment, tax or legal advice.</p>`;
+  <p class="disclaimer"><a href="#privacy">Your data stays on this phone</a>. Suggestions are educational rules, not personal investment, tax or legal advice.</p>`;
 };
 
 function allocTable(S) {
@@ -325,8 +364,10 @@ pages.holdings = () => {
   const groups = GROUPS.map(([label, types]) => [label, state.holdings.filter((h) => types.includes(h.type) || (label.startsWith('Gold') && !known.has(h.type)))]).filter(([, hs]) => hs.length);
   const liab = state.liabilities.map((l) => `<li><div class="grow"><b>${esc(l.name)}</b><div class="muted small">${+l.rate ? `${pct(+l.rate)} interest` : ''}${+l.emi ? ` · EMI ${money(l.emi)}` : ''}</div></div><div class="r"><b>${money(l.outstanding)}</b><div class="toolbar"><button class="btn small" data-action="edit-liab" data-id="${l.id}">Edit</button><button class="btn small danger" data-action="del-liab" data-id="${l.id}" aria-label="Delete">✕</button></div></div></li>`).join('');
   return `
-  <div class="page-head"><div><h1>Investments</h1><div class="muted">${short(S.assets)} in ${state.holdings.length} holding${state.holdings.length === 1 ? '' : 's'} · gain <span class="${signCls(S.gain)}">${short(S.gain)}</span> ${Number.isFinite(S.portfolioXirr) ? `· yearly return ${pct(S.portfolioXirr)}` : ''}</div></div>
-    <div class="toolbar"><a class="btn" href="#update">Update balances</a><a class="btn primary" href="#setup">+ Add</a></div></div>
+  <div class="page-head"><h1>Investments</h1>
+    <div class="toolbar"><a class="btn" href="#update">Update balances</a><a class="btn primary" href="#add">Add</a></div></div>
+  ${state.holdings.length ? `<div class="card hero monthly-hero"><div class="label">Total value</div><div class="big">${short(S.assets)}</div>
+    <div class="hero-row"><div><small>You put in</small><b>${short(S.invested)}</b></div><div><small>Gain</small><b class="${signCls(S.gain)}">${short(S.gain)}</b></div><div><small>${Number.isFinite(S.portfolioXirr) ? 'Yearly return' : 'In the bank'}</small><b>${Number.isFinite(S.portfolioXirr) ? pct(S.portfolioXirr) : short(S.byClass.cash)}</b></div></div></div>` : ''}
   ${groups.length ? groups.map(([label, hs]) => {
     const tot = hs.reduce((a, h) => a + holdingValue(h), 0), hc = hs.filter(hasCost), inv = hc.length, gain = hc.reduce((a, h) => a + holdingValue(h) - +h.invested, 0);
     return `<div class="card"><div class="row-between"><h2 style="margin:0">${esc(label)}</h2><div class="r"><b>${short(tot)}</b><div class="small ${signCls(gain)}">${inv ? `${gain >= 0 ? '+' : ''}${short(gain)}` : ''}</div></div></div>
@@ -409,20 +450,20 @@ pages.setup = () => {
     const chosen = new Set(state.setup.have.length ? state.setup.have : T.ACCOUNTS.filter((a) => a.has(state)).map((a) => a.id));
     return `
     <div class="page-head"><div><h1>What do you have?</h1><div class="muted">Tap everything that applies. We'll go through them one at a time.</div></div></div>
-    <div class="tiles">${T.ACCOUNTS.map((a) => `<label class="tile"><input type="checkbox" data-have="${a.id}" ${chosen.has(a.id) ? 'checked' : ''}><span class="ico" aria-hidden="true">${a.icon}</span><span><b>${esc(a.label)}</b><small>${esc(a.sub)}</small></span>${a.has(state) ? '<span class="badge">added</span>' : ''}</label>`).join('')}</div>
+    <div class="tiles">${T.ACCOUNTS.map((a) => `<label class="tile"><input type="checkbox" data-have="${a.id}" ${chosen.has(a.id) ? 'checked' : ''}>${chip(a.icon)}<span><b>${esc(a.label)}</b><small>${esc(a.sub)}</small></span>${a.has(state) ? '<span class="badge">added</span>' : ''}</label>`).join('')}</div>
     <div class="sticky-actions"><button class="btn primary big" data-action="setup-start">Continue</button></div>`;
   }
   if (step > list.length) {
     return `
     <div class="page-head"><div><h1>You're set up 🎉</h1><div class="muted">From now on, Home shows what needs doing. Once a month, open <b>Update</b>.</div></div></div>
-    <div class="card"><ul class="list">${list.map((a) => `<li><span class="ico" aria-hidden="true">${a.icon}</span><div class="grow"><b>${esc(a.label)}</b><div class="muted small">${a.has(state) ? esc(addedFor(a).slice(0, 3).join(', ')) : 'Skipped. Add it any time.'}</div></div>${a.has(state) ? '<span class="status good"><span class="ink">Added</span></span>' : `<button class="btn small" data-action="setup-goto" data-i="${list.indexOf(a) + 1}">Add now</button>`}</li>`).join('')}</ul></div>
+    <div class="card"><ul class="list">${list.map((a) => `<li>${chip(a.icon)}<div class="grow"><b>${esc(a.label)}</b><div class="muted small">${a.has(state) ? esc(addedFor(a).slice(0, 3).join(', ')) : 'Skipped. Add it any time.'}</div></div>${a.has(state) ? '<span class="status good"><span class="ink">Added</span></span>' : `<button class="btn small" data-action="setup-goto" data-i="${list.indexOf(a) + 1}">Add now</button>`}</li>`).join('')}</ul></div>
     <div class="card"><h2>One last thing: reminders</h2><p class="small">Put every SIP, card due date and premium in your phone's calendar so you're reminded even when this app is closed.</p>
       <button class="btn primary" data-action="export-ics">Add to my calendar</button></div>
     <div class="sticky-actions"><a class="btn primary big" href="#dashboard" data-action="setup-finish">Go to Home</a><button class="btn ghost" data-action="setup-goto" data-i="0">Change my list</button></div>`;
   }
   const a = list[step - 1];
   const added = addedFor(a);
-  const head = `<div class="setup-head"><div class="muted small">Step ${step} of ${list.length}</div>${meter((step - 1) / list.length)}<h1><span aria-hidden="true">${a.icon}</span> ${esc(a.label)}</h1></div>`;
+  const head = `<div class="setup-head"><div class="muted small">Step ${step} of ${list.length}</div>${meter((step - 1) / list.length)}<h1>${esc(a.label)}</h1></div>`;
   const nav = `<div class="sticky-actions"><button class="btn primary big" data-action="setup-goto" data-i="${step + 1}">${added.length ? 'Next' : 'Skip for now'}</button>${step > 1 ? `<button class="btn ghost" data-action="setup-goto" data-i="${step - 1}">Back</button>` : `<button class="btn ghost" data-action="setup-goto" data-i="0">Back</button>`}</div>`;
   const addedHtml = added.length ? `<div class="card done-card"><b>✓ Added</b><ul class="small">${added.slice(0, 8).map((x) => `<li>${esc(x)}</li>`).join('')}${added.length > 8 ? `<li>and ${added.length - 8} more</li>` : ''}</ul></div>` : '';
   if (a.how.startsWith('import')) {
@@ -510,7 +551,7 @@ async function pump() {
       if (batch.saved.length) persist(); // what is already in stays in, even if the app is closed during a review
       if (r.parsed && canAutoSave(r.parsed)) { storeStatement(r.fileName, r.parsed, defaultTarget(r.parsed)); continue; }
       if (r.parsed) stmt = { fileName: r.fileName, parsed: r.parsed, target: defaultTarget(r.parsed) };
-      else { pending = r.pending; recomputePending(); if (pending.kind === 'holdings' && !pending.rows) lookUpSchemeCodes(pending); }
+      else { pending = r.pending; recomputePending(); }
       if (location.hash !== '#add') location.hash = '#add'; else render();
       return scrollTo(0, 0);
     }
@@ -746,7 +787,7 @@ function shownMonth() {
   return monthHasFlows(now) ? now : [...ms].reverse().find(monthHasFlows) || now;
 }
 function txnRow(t) {
-  return `<li><button class="txn" data-action="txn-edit" data-id="${t.id}"><span class="grow"><b>${esc(M.payee(t.desc))}</b><small class="muted">${esc(t.cat)} · ${esc(acctName(t.acct))}${t.note ? ` · ${esc(t.note)}` : ''}</small></span><b class="${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${money(Math.abs(t.amount), t.amount % 1 ? 2 : 0)}</b></button></li>`;
+  return `<li><button class="txn" data-action="txn-edit" data-id="${t.id}">${chip(CAT_ICON[t.cat] || 'circle-ellipsis')}<span class="grow"><b>${esc(M.payee(t.desc))}</b><small class="muted">${esc(t.cat)} · ${esc(acctName(t.acct))}${t.note ? ` · ${esc(t.note)}` : ''}</small></span><b class="${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${money(Math.abs(t.amount), t.amount % 1 ? 2 : 0)}</b></button></li>`;
 }
 function txnListHtml(m) {
   const q = (state._q || '').toLowerCase();
@@ -781,7 +822,7 @@ pages.monthly = () => {
     <select data-month aria-label="Month">${months.slice().reverse().map((x) => `<option value="${x}" ${x === m ? 'selected' : ''}>${L.monthLabel(x, true)}</option>`).join('')}</select>
     <button class="btn" data-action="month-step" data-dir="1" ${idx >= months.length - 1 ? 'disabled' : ''} aria-label="Next month">›</button>
   </div>
-  ${v.moneyIn || v.spending || v.invested ? `<div class="card hero">
+  ${v.moneyIn || v.spending || v.invested ? `<div class="card hero monthly-hero">
     <div class="label">Spent in ${L.monthLabel(m, true)}</div><div class="big">${money(v.spending)}</div>
     ${before.spending ? `<div class="muted small">${money(Math.abs(v.spending - before.spending))} ${v.spending > before.spending ? 'more' : 'less'} than ${L.monthLabel(L.prevMonth(m))}</div>` : ''}
     <div class="hero-row"><div><small>Came in</small><b>${money(v.moneyIn)}</b></div><div><small>Invested</small><b>${money(v.invested)}</b></div><div><small>Left over</small><b class="${signCls(left)}">${money(left)}</b></div></div></div>`
@@ -840,7 +881,7 @@ pages.add = () => {
     <p class="muted small">Pick all your PDFs together: bank, card, EPF, NPS, insurance, Groww. Ones from accounts you already have are saved by themselves.</p>
     <label class="btn big block">Pick files<input type="file" accept=".pdf,.xlsx,.xls,.csv,.json,application/pdf" data-importfile multiple hidden></label>
     ${/Android/i.test(navigator.userAgent) ? '<p class="small"><b>Quicker:</b> open the statement in Gmail or Files, tap <b>Share</b> and choose <b>Wealth OS</b>. The app must be on your home screen.</p>' : ''}
-    <details class="small"><summary>Where to download each one</summary><ul class="list sources">${APP_SOURCES.map((src) => `<li><details><summary><span class="ico" aria-hidden="true">${src.icon}</span><span class="grow"><b>${src.name}</b></span></summary><ol class="small">${src.steps.map((s) => `<li>${s}</li>`).join('')}</ol></details></li>`).join('')}</ul></details></div>
+    <details class="small"><summary>Where to download each one</summary><ul class="list sources">${APP_SOURCES.map((src) => `<li><details><summary>${chip(src.icon)}<span class="grow"><b>${src.name}</b></span></summary><ol class="small">${src.steps.map((s) => `<li>${s}</li>`).join('')}</ol></details></li>`).join('')}</ul></details></div>
   <div class="card" id="paste-card"><h2>Paste bank SMS or statement text</h2>
     <p class="muted small">Use this if a PDF won't read. Copy your bank messages, or open the PDF, select everything and copy.</p>
     <textarea id="paste-text" rows="4" placeholder="A/C X1234 debited by 640.0 on date 03Nov26 trf to SWIGGY…"></textarea>
@@ -907,15 +948,30 @@ function savePaste() {
 
 // ---------- more ----------
 pages.more = () => {
-  const tiles = [
-    ['sips', '🔔', 'Reminders', 'SIPs, card dues, premiums, calendar'], ['update', '✏️', 'Balances', 'FD, RD, PPF, loans: type today\'s figure'],
-    ['planner', '🎯', 'Goals & planner', 'How much SIP each goal needs'], ['cards', '💳', 'Credit cards', 'Best card to use, due dates, rewards'],
-    ['learn', '📚', 'Learn daily', '5-minute lessons with a quiz'], ['journal', '📝', 'Thoughts', 'Notes, theses, monthly reviews'],
-    ['trading', '📉', 'Trading journal', 'Trades, position size, rules'], ['import', '📥', 'Import files', 'Statements, broker reports, backups'],
-    ['setup', '🧭', 'Guided setup', 'Add or change your accounts'], ['settings', '⚙️', 'Settings & backup', 'Profile, target mix, export'],
+  const groups = [
+    ['Everyday', [['sips', 'bell', 'Reminders', 'SIPs, card dues, premiums'], ['cards', 'credit-card', 'Credit cards', 'Best card to use, due dates'], ['update', 'pencil', 'Balances', 'FD, RD, PPF and loans'], ['setup', 'landmark', 'Accounts', 'Add or change what you have']]],
+    ['Plan and learn', [['planner', 'target', 'Goals', 'How much SIP each goal needs'], ['learn', 'book-open', 'Learn', 'A 5-minute lesson a day'], ['journal', 'notebook-pen', 'Notes', 'Ideas and monthly reviews'], ['trading', 'chart-candlestick', 'Trading', 'Trades, position size, rules']]],
+    ['Your data', [['privacy', 'shield-check', 'Privacy and safety', 'Where your data is, who can see it'], ['settings', 'settings', 'Settings and backup', 'Profile, targets, export'], ['import', 'file-down', 'Import files', 'Broker reports and backups']]],
   ];
-  return `<div class="page-head"><div><h1>More</h1></div></div>
-  <div class="tiles">${tiles.map(([t, i, l, s]) => `<a class="tile" href="#${t}"><span class="ico" aria-hidden="true">${i}</span><span><b>${l}</b><small>${s}</small></span></a>`).join('')}</div>`;
+  return `<div class="page-head"><h1>More</h1></div>
+  ${groups.map(([g, items]) => `<section class="card menu"><h2>${g}</h2><ul class="list">${items.map(([t, i, l, d]) => `<li><a href="#${t}">${chip(i)}<span class="grow"><b>${l}</b><small class="muted">${d}</small></span>${icon('chevron-right', 'go')}</a></li>`).join('')}</ul></section>`).join('')}`;
+};
+
+pages.privacy = () => {
+  const kb = Math.round(Object.keys(localStorage).filter((k) => k.startsWith('wealth-os')).reduce((a, k) => a + localStorage.getItem(k).length, 0) / 1024);
+  const n = savedPasswords().length;
+  const row = (ic, t, d) => `<li>${chip(ic)}<div class="grow"><b>${t}</b><div class="muted small">${d}</div></div></li>`;
+  return `<div class="page-head"><div><h1>Privacy and safety</h1></div></div>
+  <section class="card"><h2>Where your data is</h2><ul class="list">
+    ${row('wallet', 'Only in this browser, on this phone', `${kb} KB: ${plural(state.holdings.length, 'holding')}, ${plural(state.txns.length, 'transaction')}, ${plural(state.cards.length, 'card')}. There is no account and no server.`)}
+    ${row('file-text', 'Statements are opened here', 'The PDF is read on the phone and not kept. PAN, address, email and phone number are not saved.')}
+    ${row('shield-check', 'Connections to other sites are blocked', 'The page tells your browser to refuse any connection except to the site it loads from. Only the app itself and the public price list come from there.')}
+    ${row('trending-up', 'Your funds stay private too', 'The app downloads prices for every fund in India and picks yours on the phone.')}</ul></section>
+  <section class="card"><h2>What to look after</h2><ul class="list">
+    ${row('lock', 'Anyone who can unlock your phone can open the app', 'The data is not separately encrypted. Keep a screen lock on.')}
+    ${row('file-down', 'If the phone or browser data is lost, so is this', 'A backup is the only other copy. The backup file is readable by anyone who has it, so store it somewhere private.')}
+    ${row('credit-card', `${n ? plural(n, 'statement password') : 'No statement passwords'} remembered`, n ? 'Saved as plain text on this phone, never in backups.' : 'You can choose this when opening a locked PDF.')}</ul>
+    <div class="toolbar"><button class="btn primary" data-action="export-json">Save a backup</button>${n ? '<button class="btn" data-action="pw-forget">Forget passwords</button>' : ''}<button class="btn danger" data-action="reset">Erase everything</button></div></section>`;
 };
 
 pages.planner = () => {
@@ -1200,40 +1256,36 @@ function remove(coll, id, what) {
   persist(); render();
 }
 
-// ---------- NAV / mfapi.in ----------
-async function fetchLatestNav(code) {
-  const r = await fetch(`https://api.mfapi.in/mf/${encodeURIComponent(code)}/latest`);
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  const j = await r.json();
-  const d = j.data && j.data[0];
-  if (!d) throw new Error('no data');
-  const [dd, mm, yy] = d.date.split('-');
-  return { nav: +d.nav, date: `${yy}-${mm}-${dd}`, name: j.meta?.scheme_name };
+// ---------- fund prices: the whole public list comes from this app's own site, matching happens here ----------
+let navs = null;
+async function loadNavs() {
+  if (!navs) {
+    const r = await fetch('navs.json');
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const { funds } = await r.json();
+    if (!funds?.length) throw new Error('the price list is empty');
+    navs = N.navIndex(funds);
+  }
+  return navs;
 }
 async function refreshNavs(quiet = false) {
-  const list = state.holdings.filter((h) => h.schemeCode);
-  if (!list.length) return quiet || toast('Add a fund by name on Investments first, so its price can be fetched.');
-  if (!quiet) toast('Fetching fund prices…');
-  let ok = 0;
-  await Promise.all(list.map(async (h) => {
-    try { const n = await fetchLatestNav(h.schemeCode); h.price = n.nav; h.navDate = n.date; ok++; } catch (e) { console.warn('NAV failed', h.name, e); }
-  }));
-  if (ok) state.settings.navCheckedOn = todayIso();
-  persist(); render();
-  if (!quiet) toast(`Updated ${ok} of ${list.length} fund prices${ok < list.length ? ' (some failed — check your connection)' : ''}.`);
+  if (!state.holdings.some((h) => h.type === 'mutual_fund')) return quiet || toast('Add a mutual fund first.');
+  try {
+    const { updated, unmatched } = N.applyNavs(state, await loadNavs());
+    state.settings.navCheckedOn = todayIso();
+    if (updated) persist(); else Store.save(JSON.parse(persisted()));
+    if (!quiet || (!reviewing() && !batch && !$('#modal').open && ['dashboard', 'holdings'].includes(currentTab()))) render();
+    if (!quiet) toast(`${plural(updated, 'fund price')} updated${unmatched ? `, ${unmatched} not matched` : ''}.`);
+  } catch (e) { console.warn('Prices unavailable:', e.message); if (!quiet) toast('Prices are not available right now.'); }
 }
 async function mfSearch() {
-  const q = $('#mf-q').value.trim();
-  const out = $('#mf-results');
+  const q = $('#mf-q').value.trim(), out = $('#mf-results');
   if (q.length < 3) { out.textContent = 'Type at least 3 characters.'; return; }
   out.textContent = 'Searching…';
   try {
-    const r = await fetch(`https://api.mfapi.in/mf/search?q=${encodeURIComponent(q)}`);
-    const list = (await r.json()).slice(0, 15);
-    out.innerHTML = list.length ? `<ul class="list">${list.map((m) => `<li><div class="grow">${esc(m.schemeName)} <span class="muted">· ${m.schemeCode}</span></div><button class="btn small" data-action="add-from-mf" data-code="${m.schemeCode}" data-name="${esc(m.schemeName)}">Add</button></li>`).join('')}</ul>` : 'No matches.';
-  } catch (e) {
-    out.textContent = 'Could not reach mfapi.in. You can still add the fund manually.';
-  }
+    const list = N.searchFunds(await loadNavs(), q);
+    out.innerHTML = list.length ? `<ul class="list">${list.map((f) => `<li><div class="grow">${esc(f[1])}</div><button class="btn small" data-action="add-from-mf" data-code="${esc(f[0])}" data-name="${esc(f[1])}">Add</button></li>`).join('')}</ul>` : 'No matches.';
+  } catch { out.textContent = 'The fund list is not available right now. You can still add the fund by hand.'; }
 }
 
 // ---------- reminders ----------
@@ -1380,23 +1432,6 @@ async function handlePdf(file) {
   openHoldings({ fileName: file.name, kind: 'holdings', parsed: cas, source: cas.source });
 }
 
-/** AMFI codes turn on live NAV refresh. The statement has ISINs; mfapi.in maps them (best effort, needs internet). */
-async function lookUpSchemeCodes(p) {
-  const todo = p.parsed.items.filter((it) => it.isin && !it.schemeCode);
-  let found = 0;
-  for (const it of todo) {
-    try {
-      const q = it.name.replace(/\b(direct|regular|plan|growth|option|idcw|fund)\b/gi, ' ').replace(/[^a-z0-9 ]/gi, ' ').replace(/\s+/g, ' ').trim();
-      const list = await (await fetch(`https://api.mfapi.in/mf/search?q=${encodeURIComponent(q)}`)).json();
-      for (const m of list.slice(0, 8)) {
-        const meta = (await (await fetch(`https://api.mfapi.in/mf/${m.schemeCode}/latest`)).json()).meta || {};
-        if ([meta.isin_growth, meta.isin_div_reinvestment].includes(it.isin)) { it.schemeCode = String(m.schemeCode); found++; break; }
-      }
-    } catch { return; } // offline: the user can add codes later from the holding's edit form
-  }
-  if (found && pending === p) { recomputePending(); render(); toast(`Linked ${found} fund${found > 1 ? 's' : ''} to live NAVs.`); }
-}
-
 function previewHtml() {
   if (!pending) return '';
   const p = pending;
@@ -1441,7 +1476,7 @@ pages.import = () => {
   const ages = T.statementAges(state, today());
   const ago = (d) => (d ? `last imported ${fmtDate(d)}` : 'not imported yet');
   const pick = (label) => `<label class="btn primary">${label}<input type="file" accept=".pdf,.json,.csv,.xlsx,.xls,application/pdf,application/json,text/csv" data-importfile multiple hidden></label>`;
-  const source = (icon, title, sub, help, label) => `<div class="card source"><div class="row-between"><div><span class="ico" aria-hidden="true">${icon}</span> <b>${title}</b><div class="muted small">${sub}</div></div>${pick(label)}</div>
+  const source = (ic, title, sub, help, label) => `<div class="card source"><div class="row-between"><div>${chip(ic)} <b>${title}</b><div class="muted small">${sub}</div></div>${pick(label)}</div>
     <details class="small"><summary>How to get this file</summary><ol>${help.map((x) => `<li>${x}</li>`).join('')}</ol></details></div>`;
   return `
   <div class="page-head"><div><h1>Import files</h1><div class="muted">Files are read on this device. Nothing is uploaded.</div></div></div>
@@ -1598,7 +1633,7 @@ const actions = {
   'mf-search': mfSearch,
   'add-from-mf': async (el) => {
     let price = '', navDate = '';
-    try { const n = await fetchLatestNav(el.dataset.code); price = n.nav; navDate = n.date; } catch { /* manual */ }
+    try { const f = (await loadNavs()).find({ schemeCode: el.dataset.code }); price = f[2]; navDate = f[3]; } catch { /* manual */ }
     const h = await crud('holdings', holdingFields, 'holding', null, { name: el.dataset.name, schemeCode: el.dataset.code, type: 'mutual_fund', assetClass: /debt|liquid|gilt|bond|overnight|money market/i.test(el.dataset.name) ? 'debt' : /gold/i.test(el.dataset.name) ? 'gold' : 'equity', price, navDate, units: 0, txns: [] });
     if (h) afterHoldingSave(h);
   },
@@ -1654,6 +1689,7 @@ const actions = {
     if (h.premiumDue) { const d = F.parseDate(h.premiumDue); d.setMonth(d.getMonth() + (+h.premiumFreq || 12)); h.premiumDue = F.isoDate(d); }
     persist(); render(); toast('Premium recorded. Update the fund value when the next statement arrives.');
   },
+  'hide-amounts': () => { state.settings.hideAmounts = !state.settings.hideAmounts; persist(); render(); },
   'intake-undo': () => undoBatch(),
   'intake-done': () => { state._result = null; render(); },
   'import-cancel': () => { pending = null; render(); pump(); },
