@@ -107,6 +107,20 @@ export function monthFlows(state, m) {
   return { spendCats, incomeCats, moneyIn, invested };
 }
 
+/** Has the card's last bill been paid? Looks at credits on the card, else at card payments leaving the bank. */
+export function billStatus(state, c) {
+  const b = c.lastBill;
+  if (!b || !(b.bill > 0) || !b.date) return null;
+  const until = b.dueDate ? new Date(new Date(b.dueDate).getTime() + 10 * 86400000).toISOString().slice(0, 10) : '9999';
+  const pays = (state.txns || []).filter((t) => t.cat === 'Card payments' && t.date > b.date && t.date <= until);
+  const onCard = pays.filter((t) => t.acct === `c:${c.id}` && t.amount > 0);
+  // from the bank side an amount only belongs to this card for certain if it equals the bill, or there is just one card
+  const fromBank = pays.filter((t) => t.amount < 0 && (state.cards.length === 1 || Math.abs(-t.amount - b.bill) < 1));
+  const use = onCard.length ? onCard : fromBank;
+  const paid = use.reduce((a, t) => a + Math.abs(t.amount), 0), date = use.map((t) => t.date).sort().pop() || '';
+  return { state: paid >= b.bill - 1 ? 'paid' : paid > 0 ? 'part' : 'open', paid, date };
+}
+
 // ---------- pasted text: bank SMS, or the text of a statement ----------
 const AMT = '(?:rs\\.?|inr|₹)?\\s*([\\d,]+(?:\\.\\d{1,2})?)';
 const OUT = new RegExp(`(?:debited|spent|withdrawn|paid|sent)\\s*(?:by|for|with|of)?\\s*${AMT}`, 'i');

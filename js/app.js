@@ -7,6 +7,7 @@ import * as T from './tasks.js';
 import * as L from './ledger.js';
 import * as St from './statements.js';
 import * as M from './money.js';
+import * as A from './audit.js';
 import { candidatePasswords, PASSWORD_RULES } from './passwords.js';
 import { summary, hasCost, holdingValue, holdingXirr, goalStatus, upcoming, insights } from './insights.js';
 
@@ -44,6 +45,7 @@ const STATUS_LABEL = { critical: 'Act now', serious: 'Important', warning: 'Watc
 
 // Keys starting with _ are transient UI state (calculator inputs, filters) and are never saved.
 function persist() {
+  A.learn(state, todayIso());
   snapshotHistory();
   if (state.holdings.length || state.cards.length || state.liabilities.length) L.snapshotMonth(state, todayIso());
   Store.save(Object.fromEntries(Object.entries(state).filter(([k]) => !k.startsWith('_'))));
@@ -214,6 +216,10 @@ const LEVEL_WORD = { critical: 'Urgent', serious: 'Important', warning: 'Soon', 
 
 function todoButton(t) {
   if (['sip-paid', 'card-paid', 'premium-paid'].includes(t.action)) return `<button class="btn small primary" data-action="${t.action}" data-id="${t.ref}">${t.label}</button>`;
+  const dismiss = /^(part|dup|fee|miss|up|high|gap|sip):/.test(t.id) ? `<button class="btn small ghost" data-action="audit-ok" data-id="${esc(t.id)}">${t.action === 'sip-from' ? 'No' : 'It\'s fine'}</button>` : '';
+  if (t.action === 'see-txns') return `<span class="pair"><button class="btn small" data-action="see-txns" data-q="${esc(t.q || '')}" data-cat="${esc(t.cat || '')}" data-month="${t.month}">See</button>${dismiss}</span>`;
+  if (t.action === 'sip-from') return `<span class="pair"><button class="btn small primary" data-action="sip-from" data-id="${esc(t.key)}">Yes</button>${dismiss}</span>`;
+  if (dismiss) return `<span class="pair"><a class="btn small" href="#${t.action === 'add' ? 'add' : 'cards'}">${t.action === 'add' ? 'Add' : 'See'}</a>${dismiss}</span>`;
   if (t.action === 'profile') return `<button class="btn small" data-action="edit-profile">${t.label}</button>`;
   const href = { setup: '#setup', update: '#update', add: '#add', open: `#${t.tab}` }[t.action] || '#dashboard';
   return `<a class="btn small" href="${href}">${t.label}</a>`;
@@ -248,6 +254,7 @@ pages.dashboard = () => {
   const later = upcoming(state, 30).filter((u) => u.inDays > ahead);
   const hist = state.history.slice(-365);
   const lesson = lessonForToday(state.learning.completed);
+  const chk = A.audit(state, todayIso());
   const mv = L.monthView(state, todayIso().slice(0, 7));
   const recent = [...state.txns].sort((x, y) => (x.date < y.date ? 1 : -1)).slice(0, 4);
   const gainPct = S.invested ? (S.gain / S.invested) * 100 : NaN;
@@ -264,18 +271,17 @@ pages.dashboard = () => {
     </div>
     ${allocationMini(S)}
   </div>
+  <div class="card"><h2>${todos.length ? `${todos.length} thing${todos.length > 1 ? 's' : ''} need${todos.length > 1 ? '' : 's'} you` : 'Nothing needs you'}</h2>
+    ${todos.length ? todoHtml(todos) : ''}
+    ${chk.count ? `<details class="small checked"><summary>Checked ${plural(chk.count, 'transaction')}, ${fmtDate(chk.from)} to ${fmtDate(chk.to)}</summary><ul>${chk.passed.map((x) => `<li>✓ ${esc(x)}</li>`).join('')}</ul></details>` : '<p class="muted small">Add a bank or card statement and the app checks it for double charges, fees, missed SIPs and unpaid bills.</p>'}</div>
   <div class="card"><div class="row-between"><h2>${L.monthLabel(todayIso().slice(0, 7), true)}</h2><a class="btn small" href="#monthly">See all</a></div>
     <div class="hero-row"><div><small>Came in</small><b>${money(mv.moneyIn)}</b></div><div><small>Spent</small><b>${money(mv.spending)}</b></div><div><small>Invested</small><b>${money(mv.invested)}</b></div></div>
     ${recent.length ? `<ul class="txns">${recent.map(txnRow).join('')}</ul>` : ''}
     <a class="btn primary big block" href="#add">＋ Add a spend or statement</a></div>
-  <div class="card"><h2>To do</h2>${todoHtml(todos)}</div>
-  ${prog.next && prog.total ? `<div class="card"><div class="row-between"><div><b>Setup: ${prog.done} of ${prog.total} accounts added</b><div class="muted small">Next: ${esc(prog.next.label)}</div></div><a class="btn small" href="#setup">Continue</a></div>${meter(prog.done / prog.total)}</div>` : ''}
-  <div class="grid two">
-    <div class="card"><h2>Later this month</h2>${later.length ? upcomingList(later) : '<div class="muted small">Nothing else scheduled in the next 30 days.</div>'}</div>
-    <div class="card"><h2>Goals</h2>
-      ${state.goals.length ? state.goals.map((g) => { const st = goalStatus(g); return `<div style="margin-bottom:10px"><div class="small"><b>${esc(g.name)}</b> <span class="muted">· ${short(st.future)} by ${g.targetYear} · ${pct(st.pct * 100, 0)} on track</span></div>${meter(st.pct, `Projected ${short(st.projected)} of ${short(st.future)}`, st.pct < 0.8 ? 'warn' : '')}</div>`; }).join('') : '<div class="muted small">No goals yet. A goal (house, child\'s education, retirement) tells you how much SIP you need.</div>'}
-      <a class="btn small" href="#planner">${state.goals.length ? 'Plan goals' : '+ Add a goal'}</a></div>
-  </div>
+
+  ${state.setup?.have?.length && prog.next && prog.total ? `<div class="card"><div class="row-between"><div><b>Setup: ${prog.done} of ${prog.total} accounts added</b><div class="muted small">Next: ${esc(prog.next.label)}</div></div><a class="btn small" href="#setup">Continue</a></div>${meter(prog.done / prog.total)}</div>` : ''}
+  ${later.length ? `<div class="card"><h2>Coming up</h2>${upcomingList(later)}</div>` : ''}
+  ${state.goals.length ? `<div class="card"><h2>Goals</h2>${state.goals.map((g) => { const st = goalStatus(g); return `<div style="margin-bottom:10px"><div class="small"><b>${esc(g.name)}</b> <span class="muted">· ${short(st.future)} by ${g.targetYear} · ${pct(st.pct * 100, 0)} on track</span></div>${meter(st.pct, `Projected ${short(st.projected)} of ${short(st.future)}`, st.pct < 0.8 ? 'warn' : '')}</div>`; }).join('')}<a class="btn small" href="#planner">Plan goals</a></div>` : ''}
   <div class="card lesson-mini"><div class="row-between"><div><div class="label">Today's 5-minute lesson · ${esc(lesson.cat)}</div><b>${esc(lesson.title)}</b></div><a class="btn small" href="#learn">Read</a></div></div>
   ${hist.length >= 2 ? `<div class="card"><h2>Net worth over time</h2>${lineChart(hist, { height: 170 })}</div>` : ''}
   <details class="card more"><summary><b>All suggestions &amp; allocation details</b></summary>
@@ -555,6 +561,7 @@ function updateAccountFrom(key, p, share = 1) {
     if (s.limit) c.limit = s.limit;
     if (s.statementDate) {
       c.statementDay = +s.statementDate.slice(8, 10);
+      if (s.dueDate) c.dueDay = +s.dueDate.slice(8, 10);
       if (s.dueDate) c.dueDays = Math.max(1, F.daysBetween(s.statementDate, s.dueDate));
     }
     if (s.bill != null && newer(c)) { c.outstanding = Math.max(0, s.bill); c.updatedAt = s.statementDate || todayIso(); c.lastBill = { bill: s.bill, minDue: s.minDue, dueDate: s.dueDate, date: s.statementDate }; }
@@ -1573,6 +1580,7 @@ const actions = {
   'edit-profile': async () => {
     const v = await openForm('About you', profileFields(), state.profile, { okLabel: 'Save' });
     if (!v) return;
+    if (+v.monthlyIncome !== +state.profile.monthlyIncome || +v.monthlyExpenses !== +state.profile.monthlyExpenses) state.profile.learnt = false;
     Object.assign(state.profile, v); persist(); render(); toast('Saved. Your checks are now personalised.');
   },
   'setup-start': () => {
@@ -1613,6 +1621,14 @@ const actions = {
     toast(`Saved ${n} balance${n === 1 ? '' : 's'}. Net worth: ${short(summary(state).netWorth)}.`);
   },
   'pw-forget': () => { localStorage.removeItem(PW_KEY); render(); toast('Remembered passwords removed.'); },
+  'audit-ok': (el) => { ((state.audit ||= {}).ok ||= {})[el.dataset.id] = todayIso(); persist(); render(); },
+  'see-txns': (el) => { state._month = el.dataset.month; state._q = el.dataset.q; state._cat = el.dataset.cat; location.hash = '#monthly'; setTimeout(() => $('#txns')?.scrollIntoView(), 80); },
+  'sip-from': (el) => {
+    const r = A.recurring(state).find((x) => x.key === el.dataset.id);
+    if (!r) return;
+    state.sips.push({ id: uid(), name: r.name, amount: r.amount, day: r.day, stepUpPct: 0, holdingId: '', active: true, ...(/\brd\b|recurring dep/i.test(r.list[0].desc) ? { kind: 'rd' } : {}) });
+    persist(); render(); toast(`You'll be reminded around day ${r.day}. It ticks itself off when it shows in a statement.`);
+  },
   'txn-edit': (el) => editTxn(el.dataset.id),
   'txn-all': () => { state._allTxns = true; $('#txn-list').innerHTML = txnListHtml(shownMonth()); },
   'cat-filter': (el) => { state._cat = state._cat === el.dataset.cat ? '' : el.dataset.cat; render(); if (state._cat) $('#txns').scrollIntoView({ behavior: 'smooth' }); },
@@ -1721,6 +1737,7 @@ render();
 notifyIfDue();
 // fund prices refresh by themselves once a day when the app is opened online
 if (navigator.onLine !== false && state.settings.navCheckedOn !== todayIso()) refreshNavs(true);
+A.learn(state, todayIso());
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadOne = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then((reg) => { reg.update().catch(() => {}); }).catch((e) => console.warn('Offline mode unavailable', e));

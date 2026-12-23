@@ -1,4 +1,5 @@
 // Portfolio computations and rule-based suggestions. Educational, not personalised advice.
+import { billStatus } from './money.js';
 import { xirr, isoDate, parseDate, clampedDate, rebalancePlan, requiredSip, inflate, lumpsumFV, sipFutureValue, tradeStats, nextMonthlyOccurrence, daysBetween } from './finance.js';
 import { ASSET_CLASSES } from './store.js';
 
@@ -74,8 +75,11 @@ export function upcoming(state, days = 7, today = new Date()) {
     if (inDays <= days && s.lastPaid !== isoDate(d).slice(0, 7)) out.push({ kind: 'sip', ref: s, date: d, inDays, title: `SIP ${s.name}`, amount: +s.amount });
   }
   for (const c of state.cards) {
-    if (!c.dueDay || !(+c.outstanding > 0)) continue;
-    const d = nextMonthlyOccurrence(+c.dueDay, today);
+    if (!(+c.outstanding > 0) || billStatus(state, c)?.state === 'paid') continue;
+    // the date printed on the last bill wins, and stays visible when it passes unpaid
+    const billed = c.lastBill?.dueDate && daysBetween(c.lastBill.dueDate, today) <= 25 ? parseDate(c.lastBill.dueDate) : null;
+    if (!billed && !c.dueDay) continue;
+    const d = billed || nextMonthlyOccurrence(+c.dueDay, today);
     const inDays = daysBetween(today, d);
     if (inDays <= days) out.push({ kind: 'card', ref: c, date: d, inDays, title: `Pay ${c.name} in full`, amount: +c.outstanding });
   }
@@ -141,7 +145,8 @@ export function insights(state, today = new Date()) {
   // Allocation drift
   const plan = rebalancePlan(S.byClass, p.targetAllocation);
   const investable = S.assets;
-  if (investable > 0) {
+  // No advice to move cash until we know how much of it you live on.
+  if (investable > 0 && +p.monthlyExpenses > 0 && S.byClass.cash < investable) {
     for (const r of plan) {
       // Extra cash is not "over target" while the emergency fund is still short of 6 months.
       const cashStillNeeded = r.assetClass === 'cash' && r.driftPct > 0 && S.byClass.cash <= 6 * (+p.monthlyExpenses || 0);

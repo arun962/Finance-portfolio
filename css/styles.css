@@ -274,3 +274,8 @@ input.amt { font-size: 1.8rem; font-weight: 700; }
 .two-up { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .two-up > * { min-width: 0; }
 #spend-form .field { margin-bottom: 10px; }
+.pair { display: flex; flex-direction: column; gap: 6px; }
+.checked { margin-top: 12px; }
+.checked summary { min-height: 32px; cursor: pointer; }
+.checked ul { list-style: none; padding: 0; margin: 4px 0 0; }
+.checked li { padding: 4px 0; }

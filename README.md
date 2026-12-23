@@ -9,6 +9,7 @@ A private, local-first wealth dashboard for an Indian investor: portfolio tracke
 | **Home** | Net worth, gain and yearly return at a glance, then a short **To do** list: overdue or upcoming SIPs, card bills and premiums with one-tap *Mark paid*, balances due for an update, statements to refresh, and only the important suggestions. Later this month, goals, today's lesson; details fold away. |
 | **Guided setup** | Tick what you have (mutual funds, stocks, EPF, NPS, PPF, FDs, RD, savings, insurance, cards, loans, gold); then one step per account: a one-tap statement import with short phone instructions, or a short form with "where to find it". Add several of a kind (e.g. two cards); skip and come back. |
 | **Money** | Every transaction by month: what came in, was spent and invested, spending by category, optional limits, search, and tap-to-change categories (remembered per payee). Transfers between your own accounts, investments and card payments are not counted as spending. |
+| **Checks** | Home checks saved transactions by itself: double charges, bank fees and interest, card bills unpaid or part paid, SIPs that didn't go out, subscriptions that went up, unusual spending, missing statement months. Income, spending and SIP dates are learnt from statements. |
 | **Add** | Type a spend, pick a statement (bank and card PDFs with or without a password, EPF, NPS, SBI Life, LIC, Groww), or paste bank SMS / copied statement text when a PDF won't read. Everything is read on the phone. |
 | **Balances** | Anything without a statement (PPF, FD, RD, loans) is a typed figure. Fund prices refresh once a day. |
 | **Month by month** | Every month on its own, never summed: net worth at month end, what you put in vs growth, money in, spending by category (bank + cards, excluding investments and card payments), saved %, card bills, and each account's figure. Importing a month again replaces it. A net-worth trend by month. |
@@ -69,6 +70,7 @@ js/caspdf.js          CAMS/KFintech CAS PDF reader (port of casparser's parser, 
 js/statements.js      Bank / card / EPF / NPS / insurance statement readers (PDF lines or spreadsheet rows)
 js/ledger.js          Month-by-month ledger and the Month by month calculations
 js/passwords.js       Statement-PDF password formats (SBI e-mail/YONO, Canara, card bills) tried from facts you type once
+js/audit.js           automatic checks and what is learnt from statements (tested)
 js/money.js           transactions, categories, limits, SMS / pasted text reader (tested)
 js/tasks.js           to-do list, guided-setup catalogue, monthly-update list (tested)
 js/importers.js       casparser JSON, CSV/XLSX readers, column detection, tradebook pairing, merge logic (tested)

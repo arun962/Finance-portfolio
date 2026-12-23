@@ -1,9 +1,9 @@
 // Offline support: serve the app shell from cache; a new CACHE name installs the next version whole.
 // Only same-origin files are cached; NAV requests to mfapi.in always go to the network.
-const CACHE = 'wealth-os-v8'; // bump on every release so phones pick up new files
+const CACHE = 'wealth-os-v9'; // bump on every release so phones pick up new files
 const SHELL = [
   './', 'index.html', 'css/styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/finance.js', 'js/store.js', 'js/insights.js', 'js/lessons.js', 'js/importers.js', 'js/caspdf.js', 'js/tasks.js', 'js/statements.js', 'js/ledger.js', 'js/passwords.js', 'js/money.js',
+  'js/app.js', 'js/finance.js', 'js/store.js', 'js/insights.js', 'js/lessons.js', 'js/importers.js', 'js/caspdf.js', 'js/tasks.js', 'js/statements.js', 'js/ledger.js', 'js/passwords.js', 'js/money.js', 'js/audit.js',
   'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png',
 ];

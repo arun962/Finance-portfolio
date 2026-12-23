@@ -1,5 +1,6 @@
 // What needs doing, in plain words: guided-setup catalogue, the "to do" list on Home,
 // and the list of balances to refresh in the monthly update. Pure functions (tested).
+import { audit } from './audit.js';
 import { daysBetween, isoDate } from './finance.js';
 import { upcoming, insights } from './insights.js';
 
@@ -91,7 +92,7 @@ export function todoList(state, today = new Date(), limit = 6) {
   const out = [];
   const daysAhead = Math.max(3, +state.settings?.remindDaysAhead || 3);
   for (const u of upcoming(state, daysAhead, today)) {
-    const level = u.inDays < 0 ? 'critical' : u.inDays <= 1 ? 'serious' : 'warning';
+    const level = u.inDays < 0 ? 'critical' : u.inDays <= (u.kind === 'card' ? 3 : 1) ? 'serious' : 'warning';
     const when = u.inDays < 0 ? `${-u.inDays} day${u.inDays === -1 ? '' : 's'} overdue` : u.inDays === 0 ? 'today' : u.inDays === 1 ? 'tomorrow' : `in ${u.inDays} days`;
     const base = { id: `due:${u.kind}:${u.ref.id}`, level, title: u.title, detail: `${when}${u.amount ? ` · ₹${Math.round(u.amount).toLocaleString('en-IN')}` : ''}`, ref: u.ref.id };
     if (u.kind.startsWith('sip')) out.push({ ...base, action: 'sip-paid', label: 'Mark paid' });
@@ -100,14 +101,12 @@ export function todoList(state, today = new Date(), limit = 6) {
     else out.push({ ...base, action: 'open', tab: 'holdings', label: 'View' });
   }
 
-  const prog = setupProgress(state);
   if (!state.holdings.length && !state.cards.length) {
     out.push({ id: 'setup:start', level: 'serious', title: 'Set up your accounts', detail: 'Pick what you have; we walk you through each one. About 5 minutes.', action: 'setup', label: 'Start' });
-  } else if (!state.setup?.have?.length) {
-    out.push({ id: 'setup:pick', level: 'info', title: 'Add the rest of your accounts', detail: 'EPF, NPS, FDs, RD, savings, insurance, cards… tick what you have; one short step each.', action: 'setup', label: 'Start' });
-  } else if (prog.next) {
-    out.push({ id: `setup:${prog.next.id}`, level: 'info', title: `Add your ${prog.next.label.toLowerCase()}`, detail: `${prog.done} of ${prog.total} accounts added`, action: 'setup', label: 'Add' });
+  } else if (!state.setup?.have?.length && !state.txns?.length) {
+    out.push({ id: 'setup:pick', level: 'info', title: 'Add the rest of your accounts', detail: 'Bank, cards, EPF, NPS, FDs. One short step each.', action: 'setup', label: 'Start' });
   }
+  for (const f of audit(state, isoDate(today)).findings) out.push(f);
 
   const ages = statementAges(state, today);
   if (ages.mf && ages.mfDays > 35) out.push({ id: 'stmt:mf', level: 'info', title: 'Refresh mutual funds', detail: `Last statement ${ages.mfDays} days ago. Download the Groww mutual-fund holdings report and pick it.`, action: 'add', label: 'Update' });
@@ -121,13 +120,13 @@ export function todoList(state, today = new Date(), limit = 6) {
   const stale = manualItems(state, today).filter((m) => m.stale);
   if (stale.length) out.push({ id: 'update:balances', level: 'info', title: `Update ${stale.length} balance${stale.length > 1 ? 's' : ''}`, detail: `${stale.slice(0, 3).map((m) => m.name.replace(/ — .*/, '')).join(', ')}${stale.length > 3 ? '…' : ''} · about 2 minutes`, action: 'update', label: 'Update' });
 
-  if (state.holdings.length && !(+state.profile.monthlyIncome > 0)) {
+  if (state.holdings.length && !state.txns?.length && !(+state.profile.monthlyIncome > 0)) {
     out.push({ id: 'profile', level: 'info', title: 'Add your monthly income & expenses', detail: 'Unlocks emergency-fund, savings-rate and insurance checks. 30 seconds.', action: 'profile', label: 'Add' });
   }
 
   for (const i of insights(state, today)) {
     if (i.level !== 'critical' && i.level !== 'serious') continue;
-    if (/income|expenses/i.test(i.title)) continue;
+    if (/income|expenses|recorded$/i.test(i.title)) continue; // missing details are not urgent: they stay under suggestions
     out.push({ id: `tip:${i.title}`, level: i.level, title: i.title, detail: i.detail, action: 'open', tab: i.tab || 'dashboard', label: 'See' });
   }
 
