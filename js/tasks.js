@@ -110,13 +110,13 @@ export function todoList(state, today = new Date(), limit = 6) {
   }
 
   const ages = statementAges(state, today);
-  if (ages.mf && ages.mfDays > 35) out.push({ id: 'stmt:mf', level: 'info', title: 'Refresh mutual funds', detail: `Last statement ${ages.mfDays} days ago. Download the Groww mutual-fund holdings report and pick it.`, action: 'update', label: 'Update' });
-  if (ages.broker && ages.brokerDays > 35) out.push({ id: 'stmt:broker', level: 'info', title: 'Refresh stocks', detail: `Last broker report ${ages.brokerDays} days ago.`, action: 'update', label: 'Update' });
+  if (ages.mf && ages.mfDays > 35) out.push({ id: 'stmt:mf', level: 'info', title: 'Refresh mutual funds', detail: `Last statement ${ages.mfDays} days ago. Download the Groww mutual-fund holdings report and pick it.`, action: 'add', label: 'Update' });
+  if (ages.broker && ages.brokerDays > 35) out.push({ id: 'stmt:broker', level: 'info', title: 'Refresh stocks', detail: `Last broker report ${ages.brokerDays} days ago.`, action: 'add', label: 'Update' });
   const logs = Object.values(state.settings?.lastStatement || {});
   if (logs.length) {
     const oldest = logs.sort()[0];
     const d = ageDays(oldest, today);
-    if (d > 35) out.push({ id: 'stmt:apps', level: 'info', title: "Add last month's statements", detail: `Bank, card, EPF, NPS or policy statement last added ${d} days ago. Each month stays separate.`, action: 'update', label: 'Update' });
+    if (d > 35) out.push({ id: 'stmt:apps', level: 'info', title: "Add last month's statements", detail: `Bank, card, EPF, NPS or policy statement last added ${d} days ago. Each month stays separate.`, action: 'add', label: 'Update' });
   }
   const stale = manualItems(state, today).filter((m) => m.stale);
   if (stale.length) out.push({ id: 'update:balances', level: 'info', title: `Update ${stale.length} balance${stale.length > 1 ? 's' : ''}`, detail: `${stale.slice(0, 3).map((m) => m.name.replace(/ — .*/, '')).join(', ')}${stale.length > 3 ? '…' : ''} · about 2 minutes`, action: 'update', label: 'Update' });

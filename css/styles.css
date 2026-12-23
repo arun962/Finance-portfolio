@@ -253,3 +253,24 @@ i.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; mar
 #stmt-preview h3 { margin: 14px 0 4px; font-size: 1rem; }
 
 pre.sample { white-space: pre-wrap; word-break: break-word; font-size: 0.72rem; background: var(--surface-2); padding: 10px; border-radius: 8px; max-height: 260px; overflow: auto; user-select: all; }
+
+/* ---------- money & add ---------- */
+.addtab svg { background: var(--accent); stroke: var(--accent-ink) !important; border-radius: 8px; padding: 2px; }
+.txns { list-style: none; margin: 8px 0; padding: 0; }
+.txns .day { font-size: 0.8rem; color: var(--text-secondary); padding: 12px 0 2px; }
+.txn { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 8px 0; background: none; border: 0; border-bottom: 1px solid var(--border); font: inherit; color: inherit; text-align: left; }
+button.txn, .barbtn { cursor: pointer; }
+.txn .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.txn > b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.barbtn { display: block; width: 100%; background: none; border: 0; padding: 4px 0; font: inherit; color: inherit; text-align: left; }
+.barbtn[aria-pressed="true"] { color: var(--accent); }
+.seg2 { display: grid; grid-template-columns: 1fr 1fr; background: var(--surface-2); border-radius: 10px; padding: 4px; margin-bottom: 12px; }
+.seg2 label { position: relative; }
+.seg2 input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
+.seg2 span { display: block; text-align: center; padding: 10px; border-radius: 8px; }
+.seg2 input:checked + span { background: var(--surface-1); font-weight: 700; }
+.seg2 input:focus-visible + span { outline: 2px solid var(--accent); }
+input.amt { font-size: 1.8rem; font-weight: 700; }
+.two-up { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.two-up > * { min-width: 0; }
+#spend-form .field { margin-bottom: 10px; }

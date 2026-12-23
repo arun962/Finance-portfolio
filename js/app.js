@@ -6,8 +6,9 @@ import * as I from './importers.js';
 import * as T from './tasks.js';
 import * as L from './ledger.js';
 import * as St from './statements.js';
+import * as M from './money.js';
 import { candidatePasswords, PASSWORD_RULES } from './passwords.js';
-import { summary, holdingValue, holdingXirr, goalStatus, upcoming, insights } from './insights.js';
+import { summary, hasCost, holdingValue, holdingXirr, goalStatus, upcoming, insights } from './insights.js';
 
 let state = Store.load();
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -214,7 +215,7 @@ const LEVEL_WORD = { critical: 'Urgent', serious: 'Important', warning: 'Soon', 
 function todoButton(t) {
   if (['sip-paid', 'card-paid', 'premium-paid'].includes(t.action)) return `<button class="btn small primary" data-action="${t.action}" data-id="${t.ref}">${t.label}</button>`;
   if (t.action === 'profile') return `<button class="btn small" data-action="edit-profile">${t.label}</button>`;
-  const href = { setup: '#setup', update: '#update', open: `#${t.tab}` }[t.action] || '#dashboard';
+  const href = { setup: '#setup', update: '#update', add: '#add', open: `#${t.tab}` }[t.action] || '#dashboard';
   return `<a class="btn small" href="${href}">${t.label}</a>`;
 }
 function todoHtml(items) {
@@ -247,20 +248,26 @@ pages.dashboard = () => {
   const later = upcoming(state, 30).filter((u) => u.inDays > ahead);
   const hist = state.history.slice(-365);
   const lesson = lessonForToday(state.learning.completed);
+  const mv = L.monthView(state, todayIso().slice(0, 7));
+  const recent = [...state.txns].sort((x, y) => (x.date < y.date ? 1 : -1)).slice(0, 4);
   const gainPct = S.invested ? (S.gain / S.invested) * 100 : NaN;
   return `
   <div class="page-head"><div><h1>${greet()}${name}</h1><div class="muted">${fmtDate(todayIso())}</div></div>
-    <div class="toolbar desktop-only"><a class="btn" href="#update">Monthly update</a><a class="btn primary" href="#setup">+ Add account</a></div></div>
+    <div class="toolbar desktop-only"><a class="btn primary" href="#add">＋ Add</a></div></div>
   <div class="card hero">
     <div class="label">Net worth ${infoTip('Everything you own minus what you owe (loans and card balances).')}</div>
     <div class="big">${short(S.netWorth)}</div>
     <div class="hero-row">
       <div><div class="label">Invested</div><b>${short(S.invested)}</b></div>
       <div><div class="label">Gain</div><b class="${signCls(S.gain)}">${short(S.gain)}${Number.isFinite(gainPct) ? ` <span class="small">(${pct(gainPct)})</span>` : ''}</b></div>
-      <div><div class="label">Yearly return ${infoTip('XIRR: your return per year, counting when each rupee went in. Compare it with an FD rate (about 7%).')}</div><b>${pct(S.portfolioXirr)}</b></div>
+      ${Number.isFinite(S.portfolioXirr) ? `<div><div class="label">Yearly return ${infoTip('XIRR: your return per year, counting when each rupee went in. Compare it with an FD rate (about 7%).')}</div><b>${pct(S.portfolioXirr)}</b></div>` : `<div><div class="label">In the bank</div><b>${short(S.byClass.cash)}</b></div>`}
     </div>
     ${allocationMini(S)}
   </div>
+  <div class="card"><div class="row-between"><h2>${L.monthLabel(todayIso().slice(0, 7), true)}</h2><a class="btn small" href="#monthly">See all</a></div>
+    <div class="hero-row"><div><small>Came in</small><b>${money(mv.moneyIn)}</b></div><div><small>Spent</small><b>${money(mv.spending)}</b></div><div><small>Invested</small><b>${money(mv.invested)}</b></div></div>
+    ${recent.length ? `<ul class="txns">${recent.map(txnRow).join('')}</ul>` : ''}
+    <a class="btn primary big block" href="#add">＋ Add a spend or statement</a></div>
   <div class="card"><h2>To do</h2>${todoHtml(todos)}</div>
   ${prog.next && prog.total ? `<div class="card"><div class="row-between"><div><b>Setup: ${prog.done} of ${prog.total} accounts added</b><div class="muted small">Next: ${esc(prog.next.label)}</div></div><a class="btn small" href="#setup">Continue</a></div>${meter(prog.done / prog.total)}</div>` : ''}
   <div class="grid two">
@@ -296,9 +303,9 @@ function holdingRow(h, assets) {
   const sub = [h.account, h.folio ? `folio ${h.folio}` : '', h.maturityDate ? `matures ${fmtDate(h.maturityDate)}` : '', h.premiumDue ? `premium ${fmtDate(h.premiumDue)}` : ''].filter(Boolean).join(' · ');
   const fact = (k, val) => `<div><div class="label">${k}</div><b>${val}</b></div>`;
   return `<li><details class="hrow"><summary><div class="grow"><b>${esc(h.name)}</b>${sub ? `<div class="muted small">${esc(sub)}</div>` : ''}</div>
-      <div class="r"><b>${money(v)}</b><div class="small ${signCls(g)}">${inv && !h.costUnknown ? `${g >= 0 ? '+' : ''}${pct((g / inv) * 100)}` : '<span class="muted">cost unknown</span>'}</div></div></summary>
+      <div class="r"><b>${money(v)}</b><div class="small ${signCls(g)}">${h.type === 'cash' ? '' : hasCost(h) ? `${g >= 0 ? '+' : ''}${pct((g / inv) * 100)}` : '<span class="muted">cost unknown</span>'}</div></div></summary>
     <div class="facts">${+h.units ? fact('Units', (+h.units).toLocaleString('en-IN', { maximumFractionDigits: 3 })) : ''}${+h.price ? fact('Price / NAV', money(h.price, 2) + (h.navDate ? ` <span class="muted small">${fmtDate(h.navDate)}</span>` : '')) : ''}
-      ${fact('Invested', money(inv))}${fact('Gain', `<span class="${signCls(g)}">${money(g)}</span>`)}${fact('Yearly return', pct(x))}${fact('Share of total', assets ? pct((v / assets) * 100) : '—')}</div>
+      ${hasCost(h) ? fact('Invested', money(inv)) + fact('Gain', `<span class="${signCls(g)}">${money(g)}</span>`) + fact('Yearly return', pct(x)) : ''}${fact('Share of total', assets ? pct((v / assets) * 100) : '—')}</div>
     ${h.costUnknown ? '<div class="small muted">No buy cost on record, so the gain shows as zero. Import your broker\'s holdings report or edit the holding to add it.</div>' : ''}
     <div class="toolbar" style="margin-top:8px">${h.type === 'insurance' ? `<button class="btn small" data-action="premium-paid" data-id="${h.id}">Premium paid</button>` : ''}<button class="btn small" data-action="buy-holding" data-id="${h.id}">+ Add money</button><button class="btn small" data-action="edit-holding" data-id="${h.id}">Edit</button><button class="btn small danger" data-action="del-holding" data-id="${h.id}">Delete</button></div>
   </details></li>`;
@@ -310,11 +317,11 @@ pages.holdings = () => {
   const groups = GROUPS.map(([label, types]) => [label, state.holdings.filter((h) => types.includes(h.type) || (label.startsWith('Gold') && !known.has(h.type)))]).filter(([, hs]) => hs.length);
   const liab = state.liabilities.map((l) => `<li><div class="grow"><b>${esc(l.name)}</b><div class="muted small">${+l.rate ? `${pct(+l.rate)} interest` : ''}${+l.emi ? ` · EMI ${money(l.emi)}` : ''}</div></div><div class="r"><b>${money(l.outstanding)}</b><div class="toolbar"><button class="btn small" data-action="edit-liab" data-id="${l.id}">Edit</button><button class="btn small danger" data-action="del-liab" data-id="${l.id}" aria-label="Delete">✕</button></div></div></li>`).join('');
   return `
-  <div class="page-head"><div><h1>Investments</h1><div class="muted">${short(S.assets)} in ${state.holdings.length} holding${state.holdings.length === 1 ? '' : 's'} · gain <span class="${signCls(S.gain)}">${short(S.gain)}</span> · yearly return ${pct(S.portfolioXirr)}</div></div>
+  <div class="page-head"><div><h1>Investments</h1><div class="muted">${short(S.assets)} in ${state.holdings.length} holding${state.holdings.length === 1 ? '' : 's'} · gain <span class="${signCls(S.gain)}">${short(S.gain)}</span> ${Number.isFinite(S.portfolioXirr) ? `· yearly return ${pct(S.portfolioXirr)}` : ''}</div></div>
     <div class="toolbar"><a class="btn" href="#update">Update balances</a><a class="btn primary" href="#setup">+ Add</a></div></div>
   ${groups.length ? groups.map(([label, hs]) => {
-    const tot = hs.reduce((a, h) => a + holdingValue(h), 0), inv = hs.reduce((a, h) => a + (+h.invested || 0), 0);
-    return `<div class="card"><div class="row-between"><h2 style="margin:0">${esc(label)}</h2><div class="r"><b>${short(tot)}</b><div class="small ${signCls(tot - inv)}">${inv ? `${tot - inv >= 0 ? '+' : ''}${short(tot - inv)}` : ''}</div></div></div>
+    const tot = hs.reduce((a, h) => a + holdingValue(h), 0), hc = hs.filter(hasCost), inv = hc.length, gain = hc.reduce((a, h) => a + holdingValue(h) - +h.invested, 0);
+    return `<div class="card"><div class="row-between"><h2 style="margin:0">${esc(label)}</h2><div class="r"><b>${short(tot)}</b><div class="small ${signCls(gain)}">${inv ? `${gain >= 0 ? '+' : ''}${short(gain)}` : ''}</div></div></div>
       <ul class="list">${hs.map((h) => holdingRow(h, S.assets)).join('')}</ul></div>`;
   }).join('') : '<div class="empty">Nothing here yet. <a href="#setup">Add your accounts</a>.</div>'}
   <div class="card"><div class="row-between"><h2 style="margin:0">Loans</h2><button class="btn small" data-action="add-liab">+ Add loan</button></div>
@@ -471,8 +478,9 @@ function newAccountName(p) {
 function openStatement(fileName, parsed) {
   stmt = { fileName, parsed, target: defaultTarget(parsed) };
   pending = null;
-  if (location.hash !== '#update') location.hash = '#update'; else render();
-  setTimeout(() => $('#stmt-preview')?.scrollIntoView({ behavior: 'smooth' }), 50);
+  pasted = null;
+  if (location.hash !== '#add') location.hash = '#add'; else render();
+  scrollTo(0, 0);
 }
 
 function stmtSummaryHtml(p) {
@@ -494,7 +502,7 @@ function stmtMonthsHtml(p) {
     return `${x.added ? `put in <b>${money(x.added)}</b>` : ''}${x.added && x.end != null ? ' · ' : ''}${x.end != null ? `value ${money(x.end)}` : ''}` || '—';
   };
   const have = (m) => (stmt.target && stmt.target !== 'new' && L.ensureLedger(state).months[m]?.[stmt.target]?.src === 'statement');
-  return `<h3>Month by month</h3><ul class="list">${ms.map((m) => `<li><div class="grow"><b>${L.monthLabel(m)}</b>${have(m) ? ' <small class="muted">· replaces the one saved before</small>' : ''}</div><div class="r small">${cell(m)}</div></li>`).join('')}</ul>`;
+  return `<h3>Month by month</h3><ul class="list">${ms.map((m) => `<li><div class="grow"><b style="white-space:nowrap">${L.monthLabel(m)}</b>${have(m) ? '<div class="muted small">replaces saved</div>' : ''}</div><div class="r small">${cell(m)}</div></li>`).join('')}</ul>`;
 }
 function stmtPreviewHtml() {
   const p = stmt.parsed;
@@ -505,8 +513,10 @@ function stmtPreviewHtml() {
     ${(p.warnings || []).map((w) => `<div class="callout warn small">${esc(w)}</div>`).join('')}
     <ul class="list facts">${stmtSummaryHtml(p)}</ul>
     ${stmtMonthsHtml(p)}
+    ${p.txns?.length ? `<details class="small"><summary>See all ${p.txns.length} transactions</summary><ul class="txns">${p.txns.map((t) => `<li class="txn"><span class="grow"><b>${esc(M.payee(t.desc))}</b><small class="muted">${fmtDate(t.date)}</small></span><b class="${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${money(Math.abs(t.amount), 2)}</b></li>`).join('')}</ul></details>` : ''}
     ${p.sample ? `<details class="small" open><summary>What the reader saw in this file</summary>
-      <p class="muted">Account numbers are masked. Blank out your name and any other personal details, then send this to the developer so the reader can learn your layout.</p>
+      <p class="muted">Account numbers are masked. You can still get your transactions in: open the PDF, select everything, copy, and paste it into the box on this page.</p>
+      <button class="btn small primary" data-action="to-paste">Paste the text instead</button>
       <pre class="sample" id="stmt-sample">${esc(p.sample.length ? p.sample.join('\n') : '(no text found: the PDF may be a scanned image)')}</pre>
       <button class="btn small" data-action="stmt-copy">Copy</button></details>` : ''}
     ${saveable ? `<label class="field"><span>Save to</span><select data-stmttarget>
@@ -572,6 +582,7 @@ function saveStatement() {
   const p = stmt.parsed;
   let key = stmt.target;
   if (key === 'new') key = createAccountFor(p);
+  p.itemised = !!p.txns?.length;
   let months;
   if (key === 'nps:all') {
     const hs = state.holdings.filter((h) => h.type === 'nps');
@@ -585,12 +596,14 @@ function saveStatement() {
     months = L.applyStatement(state, key, p);
     updateAccountFrom(key, p);
   }
+  const nT = p.itemised ? M.addStatementTxns(state, key, p.txns, uid) : 0;
   (state.settings.lastStatement ||= {})[stmtLogKey(p)] = todayIso();
   const n = months?.length || 0;
-  if (n) state._month = [...months].sort().pop();
+  if (n) state._month = nT ? p.txns.map((t) => t.date.slice(0, 7)).sort().pop() : [...months].sort().pop();
+  state._cat = ''; state._q = '';
   stmt = null;
-  persist(); render(); scrollTo(0, 0);
-  toast(`Saved ${n} month${n === 1 ? '' : 's'}. See them on the Monthly page.`);
+  persist(); location.hash = nT ? '#monthly' : '#holdings'; scrollTo(0, 0);
+  toast(nT ? `${plural(nT, 'transaction')} saved.` : 'Saved.');
 }
 
 async function readXlsLike(file) {
@@ -612,81 +625,194 @@ pages.update = () => {
   const items = all.filter((m) => !fed(m));
   const fromStmt = all.filter(fed);
   const ago = agoWords;
-  const log = state.settings.lastStatement || {};
-  const lastFor = (src) => {
-    if (src.log === 'groww') return T.statementAges(state, today()).broker;
-    return Object.entries(log).filter(([k]) => k.startsWith(src.log)).map(([, d]) => d).sort().pop() || null;
-  };
   const fundsAuto = state.holdings.filter((h) => h.schemeCode).length;
   return `
-  <div class="page-head"><div><h1>Monthly update</h1><div class="muted">Once a month: download from your apps, pick the files here.${fundsAuto ? ` Prices for ${fundsAuto} fund${fundsAuto > 1 ? 's' : ''} update by themselves.` : ''}</div></div></div>
-  ${stmt ? stmtPreviewHtml() : ''}${pending ? previewHtml() : ''}
-  <div class="card"><h2>1. Statements</h2>
-    <label class="btn primary big block">Pick a statement<input type="file" accept=".pdf,.xlsx,.xls,.csv,.json,application/pdf" data-importfile hidden></label>
-    <p class="small muted">Bank statements, card bills, EPF passbook, NPS, SBI Life / LIC documents and Groww reports are recognised by themselves. Read on this phone; nothing is uploaded.</p>
-    <ul class="list sources">${APP_SOURCES.map((src) => { const last = lastFor(src); const due = !last || F.daysBetween(last, todayIso()) > 35; return `<li><details><summary><span class="ico" aria-hidden="true">${src.icon}</span><span class="grow"><b>${src.name}</b><small class="muted">${last ? `last added ${ago(last)}` : 'not added yet'}</small></span>${due ? '<span class="pill">due</span>' : '<span class="pill ok">done</span>'}</summary><ol class="small">${src.steps.map((s) => `<li>${s}</li>`).join('')}</ol></details></li>`; }).join('')}</ul>
-  </div>
-  <div class="card"><h2>2. Anything without a statement</h2>
+  <div class="page-head"><div><h1>Balances</h1><div class="muted">For accounts without a statement.${fundsAuto ? ` Prices for ${plural(fundsAuto, 'fund')} update by themselves.` : ''}</div></div></div>
+  <div class="card">
     ${items.length ? `<p class="small muted">Type today's figure. Leave a box as it is if it hasn't changed.</p>
     <div class="upd-list">${items.map((m) => `<label class="field upd ${m.stale ? 'stale' : ''}"><span><b>${esc(m.name)}</b> <small class="muted">· ${m.last ? `updated ${ago(m.last)}` : 'not updated yet'}</small></span>
       <input type="number" inputmode="decimal" step="any" data-upd="${m.kind}:${m.id}" value="${Math.round(m.value * 100) / 100}">${m.where ? `<div class="hint">${esc(m.where)}</div>` : ''}</label>`).join('')}</div>
     <div class="sticky-actions"><button class="btn primary big" data-action="update-save">Save balances</button></div>`
     : '<div class="muted small">Nothing to type in by hand.</div>'}
     ${fromStmt.length ? `<details class="small"><summary>${fromStmt.length} kept current by statements</summary><p class="muted">${fromStmt.map((m) => `${esc(m.name.replace(/ — .*/, ''))} (${money(m.value)})`).join(', ')}. To correct one, edit it under Investments or Credit cards.</p></details>` : ''}</div>
-  <a class="btn block" href="#monthly">See this month's summary →</a>`;
+  <a class="btn block" href="#add">Pick a statement instead</a>`;
 };
 
-// ---------- monthly ----------
-function barList(entries, total) {
-  const max = Math.max(...entries.map(([, v]) => v), 1);
-  return `<ul class="bars">${entries.map(([k, v]) => `<li><div class="bar-head"><span>${esc(k)}</span><b>${money(v)}</b></div><div class="meter"><span style="width:${(v / max) * 100}%"></span></div><small class="muted">${total ? pct((v / total) * 100, 0) : ''}</small></li>`).join('')}</ul>`;
+// ---------- money: every transaction, month by month ----------
+const signed = (n) => (n == null ? '—' : `${n > 0 ? '+' : ''}${money(n)}`);
+const acctName = (k) => (k === 'cash' ? 'Cash' : L.accounts(state).find((a) => a.key === k)?.name || 'Removed account');
+const payAccounts = () => [...L.accounts(state).filter((a) => a.type === 'cash' || a.type === 'card').map((a) => [a.key, a.name]), ['cash', 'Cash']];
+const srcWord = { stmt: 'statement', sms: 'SMS', hand: 'typed' };
+const monthHasFlows = (m) => state.txns.some((t) => t.date.startsWith(m)) || Object.values(L.ensureLedger(state).months[m] || {}).some((e) => e.src === 'statement' && (e.credits != null || e.bill != null));
+function shownMonth() {
+  const ms = L.ledgerMonths(state, todayIso());
+  if (ms.includes(state._month)) return state._month;
+  const now = todayIso().slice(0, 7);
+  return monthHasFlows(now) ? now : [...ms].reverse().find(monthHasFlows) || now;
+}
+function txnRow(t) {
+  return `<li><button class="txn" data-action="txn-edit" data-id="${t.id}"><span class="grow"><b>${esc(M.payee(t.desc))}</b><small class="muted">${esc(t.cat)} · ${esc(acctName(t.acct))}${t.note ? ` · ${esc(t.note)}` : ''}</small></span><b class="${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${money(Math.abs(t.amount), t.amount % 1 ? 2 : 0)}</b></button></li>`;
+}
+function txnListHtml(m) {
+  const q = (state._q || '').toLowerCase();
+  const hit = state.txns.filter((t) => t.date.startsWith(m) && (!state._cat || (t.cat === state._cat && t.amount < 0)) && (!q || `${t.desc} ${t.note || ''} ${t.cat} ${acctName(t.acct)} ${Math.abs(t.amount)}`.toLowerCase().includes(q)))
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  if (!hit.length) return `<div class="muted small">${q || state._cat ? 'Nothing matches.' : 'No transactions in this month yet.'}</div>`;
+  const cap = state._allTxns ? hit.length : 60;
+  let day = '', out = '';
+  for (const t of hit.slice(0, cap)) {
+    if (t.date !== day) { day = t.date; out += `<li class="day">${F.parseDate(day).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}</li>`; }
+    out += txnRow(t);
+  }
+  return `<ul class="txns">${out}</ul>${hit.length > cap ? `<button class="btn block" data-action="txn-all">Show all ${hit.length}</button>` : ''}`;
 }
 pages.monthly = () => {
-  const now = todayIso();
-  const months = L.ledgerMonths(state, now);
-  const lastWithData = [...months].reverse().find((x) => Object.values(L.ensureLedger(state).months[x] || {}).some((e) => e.src === 'statement'));
-  const m = months.includes(state._month) ? state._month : (lastWithData || months[months.length - 1]);
-  const v = L.monthView(state, m);
-  const idx = months.indexOf(m);
+  const now = todayIso(), months = L.ledgerMonths(state, now), m = shownMonth(), idx = months.indexOf(m);
+  const v = L.monthView(state, m), before = L.monthView(state, L.prevMonth(m));
+  const txns = state.txns.filter((t) => t.date.startsWith(m));
+  const left = v.moneyIn - v.spending - v.invested;
+  const limits = Object.entries(state.budgets).filter(([, x]) => +x > 0);
+  const spent = Object.fromEntries(v.spendCats);
+  const cats = [...v.spendCats, ...limits.filter(([k]) => !spent[k]).map(([k]) => [k, 0])];
+  const max = Math.max(1, ...cats.map(([, x]) => x));
+  const limTotal = limits.reduce((a, [, x]) => a + +x, 0), limSpent = limits.reduce((a, [k]) => a + (spent[k] || 0), 0);
   const series = L.netWorthByMonth(state, now);
   const firstFull = series.findIndex((x) => x.complete);
-  const trend = firstFull < 0 ? [] : series.slice(firstFull);
-  const hasBank = v.moneyIn > 0 || v.spending > 0;
-  const signed = (n) => (n == null ? '—' : `${n > 0 ? '+' : ''}${money(n)}`);
   const rows = v.rows.filter((r) => r.end != null);
-  const srcLabel = { statement: 'from statement', snapshot: 'from your update', carried: 'no update this month' };
   return `
-  <div class="page-head"><div><h1>Month by month</h1><div class="muted">Each month on its own, from the statements and balances you add.</div></div></div>
+  <div class="page-head"><div><h1>Money</h1></div></div>
   <div class="month-nav">
     <button class="btn" data-action="month-step" data-dir="-1" ${idx <= 0 ? 'disabled' : ''} aria-label="Previous month">‹</button>
     <select data-month aria-label="Month">${months.slice().reverse().map((x) => `<option value="${x}" ${x === m ? 'selected' : ''}>${L.monthLabel(x, true)}</option>`).join('')}</select>
     <button class="btn" data-action="month-step" data-dir="1" ${idx >= months.length - 1 ? 'disabled' : ''} aria-label="Next month">›</button>
   </div>
-  <div class="card hero">
-    <div class="label">Net worth at the end of ${L.monthLabel(m, true)}${m === now.slice(0, 7) ? ' (so far)' : ''}</div>
-    <div class="value">${v.netWorth == null ? '—' : money(v.netWorth)}</div>
-    ${v.change != null ? `<div class="hero-row"><div><small>Change</small><b class="${signCls(v.change)}">${signed(v.change)}</b></div><div><small>You put in</small><b>${money(v.putInLike)}</b></div><div><small>Growth ${infoTip('The change in net worth that is not money you put in: market moves, interest, and savings left in the bank after spending.')}</small><b class="${signCls(v.growth)}">${signed(v.growth)}</b></div></div>`
-    : '<div class="muted small">Add the previous month too to see what changed.</div>'}
-    ${v.newlyTracked ? `<div class="muted small">${money(Math.abs(v.newlyTracked))} is in accounts first added this month, so it is not counted as change.</div>` : ''}
-  </div>
-  <div class="grid kpis">
-    <div class="card kpi"><div class="label">Money in</div><div class="value">${hasBank ? money(v.moneyIn) : '—'}</div><div class="sub">salary, interest, refunds</div></div>
-    <div class="card kpi"><div class="label">Spent</div><div class="value">${hasBank ? money(v.spending) : '—'}</div><div class="sub">bank + cards, not investments</div></div>
-    <div class="card kpi"><div class="label">Saved</div><div class="value ${v.savedPct != null && v.savedPct < 0.2 ? 'neg' : ''}">${v.savedPct == null ? '—' : pct(v.savedPct * 100, 0)}</div><div class="sub">${v.invested ? `${money(v.invested)} went into investments` : 'of money in'}</div></div>
-  </div>
-  ${hasBank ? '' : `<div class="callout small">Add this month's bank statement and card bill on <a href="#update">Monthly update</a> to see money in, spending and savings.</div>`}
-  ${v.spendCats.length ? `<div class="card"><h2>Where the money went</h2>${barList(v.spendCats, v.spending)}</div>` : ''}
-  ${v.bills.length ? `<div class="card"><h2>Card bills</h2><ul class="list">${v.bills.map((b) => `<li><div class="grow"><b>${esc(b.name)}</b><div class="muted small">${b.dueDate ? `pay by ${fmtDate(b.dueDate)}` : ''}${b.minDue ? ` · minimum ${money(b.minDue)}` : ''}</div></div><div class="r"><b>${money(b.bill)}</b><div class="muted small">spent ${money(b.spend)}</div></div></li>`).join('')}</ul></div>` : ''}
-  <div class="card"><h2>Accounts</h2>${rows.length ? `<ul class="list">${rows.map((r) => `<li><div class="grow"><b>${esc(r.name)}</b><div class="muted small">${srcLabel[r.carried ? 'carried' : r.src] || ''}${r.added ? ` · put in ${money(r.added)}` : ''}${r.withdrawn ? ` · took out ${money(r.withdrawn)}` : ''}${r.growth != null && (r.added || r.growth) ? ` · growth ${signed(r.growth)}` : ''}</div></div>
-      <div class="r"><b>${r.owed && r.end ? '−' : ''}${money(r.end)}</b>${r.change != null && r.change !== 0 ? `<div class="small ${signCls(r.change)}">${signed(r.change)}</div>` : ''}</div></li>`).join('')}</ul>` : '<div class="muted small">No figures for this month yet.</div>'}</div>
-  <div class="card"><h2>Net worth, month by month</h2>${lineChart(trend.map((x) => ({ date: `${x.month}-28`, netWorth: x.netWorth })), { empty: 'The trend starts once every account has figures for two months.' })}
-    ${series.length ? `<details class="small"><summary>As a table</summary><table class="table"><thead><tr><th>Month</th><th class="r">Net worth</th></tr></thead><tbody>${series.slice().reverse().map((x) => `<tr><td>${L.monthLabel(x.month)}${x.complete ? '' : ' <small class="muted">(not every account yet)</small>'}</td><td class="r">${money(x.netWorth)}</td></tr>`).join('')}</tbody></table></details>` : ''}</div>`;
+  ${v.moneyIn || v.spending || v.invested ? `<div class="card hero">
+    <div class="label">Spent in ${L.monthLabel(m, true)}</div><div class="big">${money(v.spending)}</div>
+    ${before.spending ? `<div class="muted small">${money(Math.abs(v.spending - before.spending))} ${v.spending > before.spending ? 'more' : 'less'} than ${L.monthLabel(L.prevMonth(m))}</div>` : ''}
+    <div class="hero-row"><div><small>Came in</small><b>${money(v.moneyIn)}</b></div><div><small>Invested</small><b>${money(v.invested)}</b></div><div><small>Left over</small><b class="${signCls(left)}">${money(left)}</b></div></div></div>`
+    : `<div class="card"><h2>Nothing recorded for ${L.monthLabel(m, true)}</h2><p class="muted">Add a spend, paste your bank SMS, or pick a statement.</p><a class="btn primary big" href="#add">＋ Add</a></div>`}
+  ${cats.length ? `<div class="card"><div class="row-between"><h2>Where it went</h2><button class="btn small" data-action="set-limits">${limits.length ? 'Edit limits' : 'Set limits'}</button></div>
+    ${limits.length ? `<div class="small ${limSpent > limTotal ? 'neg' : 'muted'}">${limSpent > limTotal ? `${money(limSpent - limTotal)} over` : `${money(limTotal - limSpent)} left of`} your ${money(limTotal)} limits</div>` : ''}
+    <ul class="bars">${cats.map(([k, x]) => { const lim = +state.budgets[k] || 0; const f = lim ? x / lim : x / max; return `<li><button class="barbtn" data-action="cat-filter" data-cat="${esc(k)}" aria-pressed="${state._cat === k}"><span class="bar-head"><span>${esc(k)}</span><b>${money(x)}${lim ? `<small class="muted"> of ${money(lim)}</small>` : ''}</b></span>${meter(f, '', lim && f > 1 ? 'bad' : lim && f > 0.8 ? 'warn' : '')}${lim && f > 1 ? `<small class="neg">Over by ${money(x - lim)}</small>` : ''}</button></li>`; }).join('')}</ul></div>` : ''}
+  ${v.bills.length ? `<div class="card"><h2>Card bills</h2><ul class="list">${v.bills.map((b) => `<li><div class="grow"><b>${esc(b.name)}</b><div class="muted small">${b.dueDate ? `pay by ${fmtDate(b.dueDate)}` : ''}${b.minDue ? ` · minimum ${money(b.minDue)}` : ''}</div></div><b>${money(b.bill)}</b></li>`).join('')}</ul></div>` : ''}
+  <div class="card" id="txns"><div class="row-between"><h2>Transactions${txns.length ? ` <span class="muted small">${txns.length}</span>` : ''}</h2>${state._cat ? `<button class="btn small" data-action="cat-filter" data-cat="${esc(state._cat)}">${esc(state._cat)} ✕</button>` : ''}</div>
+    ${txns.length ? `<input type="search" data-txnq placeholder="Search payee, amount, account" aria-label="Search transactions" value="${esc(state._q || '')}"><p class="muted small">Tap one to change its category.</p>` : ''}
+    ${!txns.length && monthHasFlows(m) ? '<div class="callout small">This month was imported before the app kept individual transactions. <a href="#add">Pick the same statement again</a> to see them here. Nothing is counted twice.</div>' : `<div id="txn-list">${txnListHtml(m)}</div>`}</div>
+  <details class="card more"><summary><b>Net worth this month</b> <span class="muted">${v.netWorth == null ? '' : short(v.netWorth)}</span></summary>
+    ${v.change != null ? `<div class="hero-row"><div><small>Bank and cards</small><b class="${signCls(v.cashChange)}">${signed(v.cashChange)}</b></div><div><small>Put into investments</small><b>${money(v.putInLike)}</b></div><div><small>Investment growth</small><b class="${signCls(v.growth)}">${signed(v.growth)}</b></div></div>` : '<p class="muted small">Needs figures for the month before as well.</p>'}
+    ${v.newlyTracked ? `<p class="muted small">Accounts first added this month are left out of the change.</p>` : ''}
+    <ul class="list">${rows.map((r) => `<li><div class="grow"><b>${esc(r.name)}</b><div class="muted small">${r.carried ? 'same as the last figure you gave' : ''}</div></div><div class="r"><b>${r.owed && r.end ? '−' : ''}${money(r.end)}</b>${r.change ? `<div class="small ${signCls(r.change)}">${signed(r.change)}</div>` : ''}</div></li>`).join('')}</ul>
+    ${lineChart((firstFull < 0 ? [] : series.slice(firstFull)).map((x) => ({ date: `${x.month}-28`, netWorth: x.netWorth })), { empty: 'The trend starts once every account has figures for two months.' })}
+  </details>`;
 };
+
+// ---------- add: a spend, a statement, or pasted messages ----------
+let pasted = null; // {items, to: {last digits: account key}}
+const catOptions = (cats, sel) => cats.map((c) => `<option ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('');
+/** One choice of account per set of last digits found in the messages. */
+function matchAccount(last, card) {
+  const all = L.accounts(state).filter((a) => a.type === 'cash' || a.type === 'card');
+  if (last) return all.find((a) => a.ref.last4 && (String(a.ref.last4).endsWith(last) || last.endsWith(String(a.ref.last4))))?.key || 'new';
+  return all.find((a) => (a.type === 'card') === card)?.key || 'new';
+}
+function pastedHtml() {
+  const opts = payAccounts().filter(([k]) => k !== 'cash');
+  const lasts = Object.keys(pasted.to);
+  return `<div class="card" id="pasted"><h2>Found ${plural(pasted.items.length, 'transaction')}</h2>
+    <ul class="txns">${pasted.items.slice(0, 40).map((t) => `<li class="txn"><span class="grow"><b>${esc(M.payee(t.desc))}</b><small class="muted">${fmtDate(t.date)} · ${esc(M.guessCategory(state, t.desc, t.amount))}${t.last ? ` · ••${esc(t.last)}` : ''}</small></span><b class="${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${money(Math.abs(t.amount), t.amount % 1 ? 2 : 0)}</b></li>`).join('')}</ul>
+    ${pasted.items.length > 40 ? `<p class="muted small">and ${pasted.items.length - 40} more</p>` : ''}
+    ${lasts.map((l) => `<label class="field"><span>${l ? `Account ending ${esc(l)}` : 'Which account?'}</span><select data-pasteacct="${esc(l)}">${[...opts, ['new', `New ${isCardLast(l) ? 'card' : 'bank account'}${l ? ` ••${l}` : ''}`]].map(([k, n]) => `<option value="${k}" ${k === pasted.to[l] ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`).join('')}
+    <div class="sticky-actions"><button class="btn" data-action="paste-cancel">Cancel</button> <button class="btn primary big" data-action="paste-save">Save</button></div></div>`;
+}
+const isCardLast = (l) => pasted.items.some((t) => t.last === l && t.card);
+pages.add = () => {
+  if (stmt) return `<div class="page-head"><div><h1>Check and save</h1></div></div>${stmtPreviewHtml()}`;
+  if (pending) return `<div class="page-head"><div><h1>Check and save</h1></div></div>${previewHtml()}`;
+  if (pasted) return `<div class="page-head"><div><h1>Check and save</h1></div></div>${pastedHtml()}`;
+  const accts = payAccounts(), last = state.settings.payFrom || accts[0][0];
+  return `
+  <div class="page-head"><div><h1>Add</h1></div></div>
+  <form class="card" id="spend-form">
+    <div class="seg2" role="radiogroup" aria-label="Kind"><label><input type="radio" name="dir" value="out" checked><span>Spent</span></label><label><input type="radio" name="dir" value="in"><span>Received</span></label></div>
+    <label class="field"><span>Amount</span><input class="amt" name="amount" type="number" inputmode="decimal" step="any" min="0.01" required placeholder="0"></label>
+    <label class="field"><span>What for</span><input name="desc" placeholder="Swiggy, petrol, rent" autocomplete="off"></label>
+    <label class="field"><span>Category</span><select name="cat"><option value="">Choose for me</option>${catOptions(M.SPEND_CATS)}</select></label>
+    <div class="two-up"><label class="field"><span>Date</span><input name="date" type="date" max="${todayIso()}" value="${todayIso()}" required></label>
+    <label class="field"><span>Paid from</span><select name="acct">${accts.map(([k, l]) => `<option value="${k}" ${k === last ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
+    <button class="btn primary big" type="submit">Save</button>
+  </form>
+  <div class="card"><h2>Pick a statement</h2>
+    <p class="muted small">Bank or card PDF, with or without a password. Also EPF, NPS, SBI Life, LIC and Groww files.</p>
+    <label class="btn big block">Pick a file<input type="file" accept=".pdf,.xlsx,.xls,.csv,.json,application/pdf" data-importfile hidden></label>
+    <details class="small"><summary>Where to download each one</summary><ul class="list sources">${APP_SOURCES.map((src) => `<li><details><summary><span class="ico" aria-hidden="true">${src.icon}</span><span class="grow"><b>${src.name}</b></span></summary><ol class="small">${src.steps.map((s) => `<li>${s}</li>`).join('')}</ol></details></li>`).join('')}</ul></details></div>
+  <div class="card" id="paste-card"><h2>Paste bank SMS or statement text</h2>
+    <p class="muted small">Use this if a PDF won't read. Copy your bank messages, or open the PDF, select everything and copy.</p>
+    <textarea id="paste-text" rows="4" placeholder="A/C X1234 debited by 640.0 on date 03Nov26 trf to SWIGGY…"></textarea>
+    <button class="btn big block" data-action="paste-read">Read it</button></div>
+  <a class="btn block" href="#update">Update a balance (FD, RD, PPF, loan)</a>
+  <a class="btn block" href="#setup">Add an account</a>`;
+};
+
+async function editTxn(id) {
+  const t = state.txns.find((x) => x.id === id);
+  if (!t) return;
+  const same = state.txns.filter((x) => M.payee(x.desc) === M.payee(t.desc) && x.amount > 0 === t.amount > 0).length;
+  const cats = [...new Set([...(t.amount > 0 ? M.IN_CATS : [...M.SPEND_CATS, ...M.MOVE_CATS]), t.cat])];
+  const typed = t.src !== 'stmt';
+  const v = await openForm(`${M.payee(t.desc)} · ${money(Math.abs(t.amount), t.amount % 1 ? 2 : 0)}`, [
+    { key: 'cat', label: 'Category', type: 'select', options: Object.fromEntries(cats.map((c) => [c, M.MOVE_CATS.includes(c) ? `${c} (not counted as spending)` : c])) },
+    { key: 'all', label: `Use this for every ${M.payee(t.desc)} payment, now and later${same > 1 ? ` (${same} so far)` : ''}`, type: 'checkbox', default: true },
+    ...(typed ? [{ key: 'amount', label: 'Amount', type: 'number', required: true }, { key: 'date', label: 'Date', type: 'date', required: true }] : []),
+    { key: 'note', label: 'Note', wide: true }],
+  { cat: t.cat, amount: Math.abs(t.amount), date: t.date, note: t.note || '' }, { extraHtml: `<p class="muted small">${fmtDate(t.date)} · ${esc(acctName(t.acct))} · from ${srcWord[t.src] || t.src}<br>${esc(t.desc)}</p><button class="btn danger" value="delete" formnovalidate>Delete</button>` });
+  if (!v) {
+    if ($('#modal').returnValue !== 'delete') return;
+    state.txns = state.txns.filter((x) => x !== t); persist(); render(); return toast('Deleted.');
+  }
+  t.note = v.note;
+  if (typed) { t.amount = Math.sign(t.amount) * Math.abs(+v.amount || t.amount); t.date = v.date || t.date; }
+  const n = v.cat !== t.cat || v.all ? M.setCategory(state, id, v.cat, v.all) : 0;
+  persist(); render(); toast(n > 1 ? `${n} transactions set to ${v.cat}.` : 'Saved.');
+}
+async function setLimits() {
+  const v = L.monthView(state, shownMonth()), spent = Object.fromEntries(v.spendCats);
+  const r = await openForm('Monthly limits', M.SPEND_CATS.map((c) => ({ key: c.replace(/\W/g, ''), label: c, type: 'number', placeholder: 'no limit', hint: spent[c] ? `${money(spent[c])} in ${L.monthLabel(v.month)}` : '' })),
+    Object.fromEntries(M.SPEND_CATS.map((c) => [c.replace(/\W/g, ''), state.budgets[c] || ''])));
+  if (!r) return;
+  state.budgets = Object.fromEntries(M.SPEND_CATS.map((c) => [c, +r[c.replace(/\W/g, '')] || 0]).filter(([, x]) => x > 0));
+  persist(); render(); toast('Limits saved.');
+}
+function saveSpend(form) {
+  const d = Object.fromEntries(new FormData(form));
+  const amount = (d.dir === 'in' ? 1 : -1) * Math.abs(+d.amount);
+  if (!amount) return;
+  const desc = d.desc.trim() || (d.dir === 'in' ? 'Money received' : d.cat || 'Spend');
+  M.addLoose(state, [{ date: d.date, desc, amount, acct: d.acct, src: 'hand', cat: d.dir === 'in' ? '' : d.cat }], uid);
+  state.settings.payFrom = d.acct; state._month = d.date.slice(0, 7);
+  persist(); render(); toast(`${money(Math.abs(amount))} saved under ${state.txns[state.txns.length - 1].cat}.`);
+}
+function readPaste() {
+  const items = M.parsePasted($('#paste-text').value, todayIso()).items;
+  if (!items.length) return toast('No transactions found in that text.');
+  pasted = { items, to: {} };
+  for (const t of items) pasted.to[t.last] ??= matchAccount(t.last, !!t.card);
+  render(); scrollTo(0, 0);
+}
+function savePaste() {
+  for (const [last, k] of Object.entries(pasted.to)) {
+    if (k === 'new') pasted.to[last] = createAccountFor({ kind: isCardLast(last) ? 'card' : 'bank', bank: '', issuer: '', last4: last, summary: {} });
+    else if (last) { const ref = L.accounts(state).find((a) => a.key === k)?.ref; if (ref && !ref.last4) ref.last4 = last; } // recognised next time
+  }
+  const n = M.addLoose(state, pasted.items.map((t) => ({ ...t, acct: pasted.to[t.last], src: 'sms' })), uid), skipped = pasted.items.length - n;
+  state._month = pasted.items.map((t) => t.date.slice(0, 7)).sort().pop();
+  pasted = null; persist(); location.hash = '#monthly';
+  toast(`${plural(n, 'transaction')} saved${skipped ? `, ${skipped} already there` : ''}.`);
+}
 
 // ---------- more ----------
 pages.more = () => {
   const tiles = [
-    ['sips', '🔔', 'Reminders', 'SIPs, card dues, premiums, calendar'], ['monthly', '🗓️', 'Month by month', 'Spending, savings and growth per month'],
+    ['sips', '🔔', 'Reminders', 'SIPs, card dues, premiums, calendar'], ['update', '✏️', 'Balances', 'FD, RD, PPF, loans: type today\'s figure'],
     ['planner', '🎯', 'Goals & planner', 'How much SIP each goal needs'], ['cards', '💳', 'Credit cards', 'Best card to use, due dates, rewards'],
     ['learn', '📚', 'Learn daily', '5-minute lessons with a quiz'], ['journal', '📝', 'Thoughts', 'Notes, theses, monthly reviews'],
     ['trading', '📉', 'Trading journal', 'Trades, position size, rules'], ['import', '📥', 'Import files', 'Statements, broker reports, backups'],
@@ -1235,12 +1361,12 @@ pages.import = () => {
   return `
   <div class="page-head"><div><h1>Import files</h1><div class="muted">Files are read on this device. Nothing is uploaded.</div></div></div>
   ${previewHtml()}
-  ${source('🧾', 'Bank, card, EPF, NPS, insurance', 'Statements from YONO, Canara ai1, SBI Card, EPFO, NPS, SBI Life, LIC', ['Download the statement in the app (see <a href="#update">Monthly update</a> for each app).', 'Pick it here. The kind of statement is recognised by itself and each month is kept separately.'], 'Pick file')}
+  ${source('🧾', 'Bank, card, EPF, NPS, insurance', 'Statements from YONO, Canara ai1, SBI Card, EPFO, NPS, SBI Life, LIC', ['Download the statement in the app (<a href="#add">steps for each app</a>).', 'Pick it here. The kind of statement is recognised by itself and each month is kept separately.'], 'Pick file')}
   ${source('📈', 'Mutual funds', `Groww mutual-fund holdings (.xlsx) or a CAS PDF · ${ago(ages.mf)}`, IMPORT_HELP['import-cas'].steps, 'Pick file')}
   ${source('📊', 'Stocks & ETFs', `Groww / broker holdings report · ${ago(ages.broker)}`, IMPORT_HELP['import-broker'].steps, 'Pick file')}
   ${source('📉', 'Trades', 'Groww order history or a tradebook, for the Trading journal', ['Groww app → profile → <b>Reports</b> → <b>Order history</b> (Excel).', 'Pick it here. Buys and sells are paired into trades.'], 'Pick file')}
   <div class="card" data-dropzone style="border-style:dashed;text-align:center"><b>On a computer?</b><div class="small muted">Drop any of these files here, or a Wealth OS backup.</div></div>
-  <p class="small muted">PPF, FDs, RDs and loans have no statement to read: add them once in <a href="#setup">Guided setup</a> and type their balance in the <a href="#update">Monthly update</a>.</p>`;
+  <p class="small muted">PPF, FDs, RDs and loans have no statement to read: add them once in <a href="#setup">Guided setup</a> and type their balance in the <a href="#update">Balances</a>.</p>`;
 };
 
 const quickForms = {
@@ -1487,15 +1613,23 @@ const actions = {
     toast(`Saved ${n} balance${n === 1 ? '' : 's'}. Net worth: ${short(summary(state).netWorth)}.`);
   },
   'pw-forget': () => { localStorage.removeItem(PW_KEY); render(); toast('Remembered passwords removed.'); },
+  'txn-edit': (el) => editTxn(el.dataset.id),
+  'txn-all': () => { state._allTxns = true; $('#txn-list').innerHTML = txnListHtml(shownMonth()); },
+  'cat-filter': (el) => { state._cat = state._cat === el.dataset.cat ? '' : el.dataset.cat; render(); if (state._cat) $('#txns').scrollIntoView({ behavior: 'smooth' }); },
+  'set-limits': () => setLimits(),
+  'paste-read': () => readPaste(),
+  'paste-save': () => savePaste(),
+  'paste-cancel': () => { pasted = null; render(); },
+  'to-paste': () => { stmt = null; render(); $('#paste-card').scrollIntoView(); $('#paste-text').focus(); },
   'stmt-save': () => saveStatement(),
   'stmt-cancel': () => { stmt = null; render(); },
   'stmt-copy': async () => { const t = $('#stmt-sample')?.textContent || ''; try { await navigator.clipboard.writeText(t); toast('Copied.'); } catch { const r = document.createRange(); r.selectNodeContents($('#stmt-sample')); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Selected. Press copy.'); } },
-  'month-step': (el) => { const ms = L.ledgerMonths(state, todayIso()); const cur = ms.includes(state._month) ? state._month : ms[ms.length - 1]; const i = Math.max(0, Math.min(ms.length - 1, ms.indexOf(cur) + +el.dataset.dir)); state._month = ms[i]; render(); },
+  'month-step': (el) => { const ms = L.ledgerMonths(state, todayIso()); state._month = ms[Math.max(0, Math.min(ms.length - 1, ms.indexOf(shownMonth()) + +el.dataset.dir))]; state._cat = ''; state._allTxns = false; render(); },
   'import-apply': () => {
     const r = I.applyImport(state, pending.plan, pending.kind, uid);
     const what = pending.kind === 'trades' ? 'trades' : 'holdings';
     pending = null; persist(); render();
-    if (location.hash === '#update') scrollTo(0, 0);
+    if (location.hash === '#add') scrollTo(0, 0);
     toast(`Imported: ${r.added} new, ${r.updated} updated ${what}.`);
   },
   'preset-alloc': () => {
@@ -1532,6 +1666,9 @@ document.addEventListener('drop', (e) => {
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'mf-q') mfSearch(); });
 
+document.addEventListener('submit', (e) => { if (e.target.id === 'spend-form') { e.preventDefault(); saveSpend(e.target); } });
+document.addEventListener('input', (e) => { if (e.target.matches('[data-txnq]')) { state._q = e.target.value; $('#txn-list').innerHTML = txnListHtml(shownMonth()); } });
+
 // inputs that update live (calculators, settings)
 document.addEventListener('change', (e) => {
   const t = e.target;
@@ -1552,7 +1689,8 @@ document.addEventListener('change', (e) => {
   else if (t.dataset.pick !== undefined && pending) { pending.plan[+t.dataset.pick].selected = t.checked; render(); }
   else if (t.dataset.pickcls !== undefined && pending) { pending.plan[+t.dataset.pickcls].item.assetClass = t.value; }
   else if (t.matches('[data-stmttarget]') && stmt) { stmt.target = t.value; render(); }
-  else if (t.matches('[data-month]')) { state._month = t.value; render(); }
+  else if (t.matches('[data-month]')) { state._month = t.value; state._cat = ''; state._allTxns = false; render(); }
+  else if (t.matches('[data-pasteacct]') && pasted) pasted.to[t.dataset.pasteacct] = t.value;
   else if (t.matches('[data-cardcat]')) { state._cardCat = t.value; render(); }
   else if (t.matches('[data-carddate]')) { state._cardDate = t.value; render(); }
   else if (t.matches('[data-jf]')) { state._jf = t.value; render(); }
@@ -1573,7 +1711,7 @@ function render() {
   const sel = active && active.matches?.('input[data-calc],input[data-pos],input[data-newmoney]') ? `[data-${Object.keys(active.dataset)[0]}${active.dataset.calc ? `="${active.dataset.calc}"` : active.dataset.pos ? `="${active.dataset.pos}"` : ''}]` : null;
   main.innerHTML = pages[tab]();
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
-  const inBar = ['dashboard', 'holdings', 'monthly', 'update'].includes(tab) ? tab : 'more';
+  const inBar = ['dashboard', 'holdings', 'monthly', 'add'].includes(tab) ? tab : 'more';
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === inBar));
   if (sel) { const el = $(sel, main); if (el) el.focus(); }
 }
@@ -1583,4 +1721,13 @@ render();
 notifyIfDue();
 // fund prices refresh by themselves once a day when the app is opened online
 if (navigator.onLine !== false && state.settings.navCheckedOn !== todayIso()) refreshNavs(true);
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Offline mode unavailable', e));
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const hadOne = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then((reg) => { reg.update().catch(() => {}); }).catch((e) => console.warn('Offline mode unavailable', e));
+  // a new version took over: reload onto it, unless something is half-entered
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadOne) return;
+    const busy = stmt || pending || pasted || $('#modal').open || [...document.querySelectorAll('#spend-form input:not([type=radio]):not([type=date]), textarea')].some((x) => x.value);
+    if (busy) toast('A new version is ready. Reopen the app to get it.'); else location.reload();
+  });
+}

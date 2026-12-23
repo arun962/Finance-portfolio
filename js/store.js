@@ -64,6 +64,9 @@ export function emptyState() {
     history: [], // [{date, netWorth, invested}]
     settings: { remindDaysAhead: 3, notifications: false },
     setup: { have: [], skipped: [] }, // guided setup: account kinds you said you have
+    txns: [], // [{id, date, desc, amount (+in / -out), cat, acct, src: 'stmt'|'sms'|'hand', note}]
+    catRules: {}, // {payee: category} learnt from corrections
+    budgets: {}, // {category: monthly limit}
     ledger: { months: {} }, // {'YYYY-MM': {accountKey: {end, added, withdrawn, credits, debits, cats, bill, ...}}}
   };
 }
@@ -87,8 +90,9 @@ export function migrate(s) {
   out.learning = { ...base.learning, ...(s.learning || {}) };
   out.settings = { ...base.settings, ...(s.settings || {}) };
   out.setup = { ...base.setup, ...(s.setup || {}) };
+  for (const k of ['catRules', 'budgets']) if (!out[k] || typeof out[k] !== 'object') out[k] = {};
   out.ledger = s.ledger && typeof s.ledger.months === 'object' ? s.ledger : { months: {} };
-  for (const k of ['holdings', 'liabilities', 'sips', 'goals', 'cards', 'trades', 'journal', 'history']) {
+  for (const k of ['holdings', 'liabilities', 'sips', 'goals', 'cards', 'trades', 'journal', 'history', 'txns']) {
     if (!Array.isArray(out[k])) out[k] = [];
   }
   out.holdings.forEach((h) => { if (!Array.isArray(h.txns)) h.txns = []; });

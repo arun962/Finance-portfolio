@@ -43,7 +43,8 @@ test('month view: net worth, put in vs growth, card bill and spending', () => {
   assert.equal(v.putIn, 5000);
   assert.equal(v.bills[0].bill, 24310);
   assert.equal(v.spending, 19601 + 860);
-  assert.equal(v.growth, v.change - v.putInLike);
+  assert.equal(v.cashChange, (165062 - 83360) - (24310 - 18000), 'bank up, card debt up');
+  assert.equal(v.change, v.cashChange + v.putInLike + v.growth, 'the three parts add up to the change');
   assert.equal(v.change, v.netWorth - v.prevNetWorth, 'every account had a November figure');
   // November is untouched by December's snapshot
   assert.equal(s.ledger.months['2026-11']['h:sav'].end, 83360);

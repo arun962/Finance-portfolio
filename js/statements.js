@@ -163,23 +163,25 @@ const CREDIT_WORDS = /\b(BY\s|CR\b|CREDIT|SALARY|INT\.?\s*PD|INTEREST|REFUND|DEP
 
 /** Find rows that start with a date and end with amounts; decide in/out from how the balance moves. */
 export function txnsFromText(pages) {
+  return rowsFromTexts(pages.flatMap((lines) => lines.map((l) => segments(l).map((x) => x.text).join(' '))));
+}
+/** The same reading for plain text lines (also used for statement text the user pastes). */
+export function rowsFromTexts(texts) {
   const rows = [];
-  for (const lines of pages) {
-    for (const l of lines) {
-      const text = segments(l).map((x) => x.text).join(' ').replace(/\s+/g, ' ').trim();
-      if (!text) continue;
-      const dm = text.slice(0, 22).match(ANY_DATE);
-      const amts = [...text.matchAll(AMT_G)].map((m) => ({ v: amountOf(m[1]).value, mark: m[2] || '', at: m.index, len: m[0].length }));
-      if (dm && dm.index <= 6 && toIsoDate(dm[1].replace(/\s+/g, ' ')) && amts.length) {
-        let rest = text.slice(dm.index + dm[0].length).trim();
-        const dm2 = rest.slice(0, 22).match(ANY_DATE); // a second date column (value date)
-        if (dm2 && dm2.index === 0 && toIsoDate(dm2[1].replace(/\s+/g, ' '))) rest = rest.slice(dm2[0].length).trim();
-        const firstAmt = rest.search(new RegExp(AMT_G.source));
-        const desc = (firstAmt >= 0 ? rest.slice(0, firstAmt) : rest).replace(/\s+/g, ' ').trim();
-        rows.push({ date: toIsoDate(dm[1].replace(/\s+/g, ' ')), desc, amts, text });
-      } else if (rows.length && !amts.length && !/^(page|opening|closing|total|statement|this is|date|account|branch|ifsc|customer|generated)/i.test(text) && text.length < 90) {
-        rows[rows.length - 1].desc += ` ${text}`;
-      }
+  for (const raw of texts) {
+    const text = String(raw).replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    const dm = text.slice(0, 22).match(ANY_DATE);
+    const amts = [...text.matchAll(AMT_G)].map((m) => ({ v: amountOf(m[1]).value, mark: m[2] || '' }));
+    if (dm && dm.index <= 6 && toIsoDate(dm[1].replace(/\s+/g, ' ')) && amts.length) {
+      let rest = text.slice(dm.index + dm[0].length).trim();
+      const dm2 = rest.slice(0, 22).match(ANY_DATE); // a second date column (value date)
+      if (dm2 && dm2.index === 0 && toIsoDate(dm2[1].replace(/\s+/g, ' '))) rest = rest.slice(dm2[0].length).trim();
+      const firstAmt = rest.search(new RegExp(AMT_G.source));
+      const desc = (firstAmt >= 0 ? rest.slice(0, firstAmt) : rest).trim();
+      rows.push({ date: toIsoDate(dm[1].replace(/\s+/g, ' ')), desc, amts });
+    } else if (rows.length && !amts.length && !/^(page|opening|closing|total|statement|this is|date|account|branch|ifsc|customer|generated)/i.test(text) && text.length < 90) {
+      rows[rows.length - 1].desc += ` ${text}`;
     }
   }
   if (!rows.length) return [];
@@ -240,7 +242,7 @@ export function categorize(desc, isCredit = false) {
   return isCredit ? 'Money in (other)' : 'Other';
 }
 /** Categories that are not spending: money moved into investments, card bills (counted on the card), loans repaid stay in. */
-export const NOT_SPENDING = new Set(['Investments', 'Card payments']);
+export const NOT_SPENDING = new Set(['Investments', 'Card payments', 'Own transfer']);
 
 // ---------- bank statements ----------
 /** rows: [{date, desc, debit, credit, amount, balance}] -> month-by-month summary. */
@@ -515,7 +517,7 @@ function warningsFor(p) {
   const w = [];
   if (p.kind === 'unknown') w.push('This PDF was not recognised as a bank statement, card bill, EPF passbook, NPS statement or policy document.');
   if (p.sample && !p.sample.length) w.push('This PDF has no readable text; it is probably a scanned image. Download the statement again as a text PDF (not a photo or scan).');
-  if (p.kind === 'bank' && !p.txns?.length) w.push('No transactions were recognised. If this is a bank statement, use the details below to teach the reader your layout.');
+  if (p.kind === 'bank' && !p.txns?.length) w.push('No transactions were recognised. Copy its text and paste it instead.');
   if (p.kind === 'bank' && p.txns?.length && p.consistency != null && p.txns.length > 2 && p.consistency < 0.8) w.push(`The running balance doesn't fully agree with the amounts read (${Math.round(p.consistency * 100)}% of rows match), so some rows may be misread. Check the totals below before saving.`);
   if (p.kind === 'bank' && p.txns?.length && !p.current) w.push('No running balance column was found, so the closing balance is unknown; enter it by hand.');
   if (p.kind === 'card' && p.summary.bill == null) w.push('The total amount due was not found on this bill; enter it by hand.');

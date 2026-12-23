@@ -7,6 +7,9 @@ export function holdingValue(h) {
   return +h.value || 0;
 }
 
+/** Whether a gain can be stated for this holding: it is an investment and we know what was paid. */
+export const hasCost = (h) => h.type !== 'cash' && +h.invested > 0 && !h.costUnknown && !(h.type === 'insurance' && h.policyKind === 'term');
+
 export function holdingXirr(h, today = new Date()) {
   const txns = (h.txns || []).filter((t) => t.date && +t.amount);
   if (!txns.length) return NaN;
@@ -18,7 +21,9 @@ export function holdingXirr(h, today = new Date()) {
 
 export function summary(state) {
   const assets = state.holdings.reduce((s, h) => s + holdingValue(h), 0);
-  const invested = state.holdings.reduce((s, h) => s + (+h.invested || 0), 0);
+  // Money sitting in a bank account is not an investment, and a holding without a known cost has no known gain.
+  const costed = state.holdings.filter(hasCost);
+  const invested = costed.reduce((s, h) => s + +h.invested, 0);
   const loans = state.liabilities.reduce((s, l) => s + (+l.outstanding || 0), 0);
   const cardDebt = state.cards.reduce((s, c) => s + (+c.outstanding || 0), 0);
   const byClass = Object.fromEntries(Object.keys(ASSET_CLASSES).map((k) => [k, 0]));
@@ -38,7 +43,7 @@ export function summary(state) {
     assets, invested, loans, cardDebt,
     liabilities: loans + cardDebt,
     netWorth: assets - loans - cardDebt,
-    gain: assets - invested,
+    gain: costed.reduce((s, h) => s + holdingValue(h), 0) - invested,
     byClass,
     portfolioXirr: allCfs.length > 1 ? xirr(allCfs) : NaN,
     sipMonthly,

@@ -4,6 +4,7 @@
 // never adds it up twice; months are never summed into each other.
 import { holdingValue } from './insights.js';
 import { NOT_SPENDING } from './statements.js';
+import { monthFlows } from './money.js';
 
 export const ym = (iso) => String(iso || '').slice(0, 7);
 export const monthLabel = (m, long = false) => {
@@ -57,7 +58,9 @@ export function applyStatement(state, key, parsed) {
     const e = { src: 'statement', date: p.endDate || p.statementDate || `${m}-28` };
     for (const k of ['end', 'added', 'withdrawn', 'credits', 'debits', 'cats', 'incomeCats', 'bill', 'minDue', 'dueDate', 'spend', 'paid']) if (p[k] != null) e[k] = p[k];
     if (parsed.kind === 'card' && p.bill != null) e.end = p.bill;
-    if (e.end == null && keep.end != null) e.end = keep.end; // a statement with flows only keeps the value we had
+    if (parsed.itemised) e.itemised = true; // its transactions live in state.txns
+    // flows-only statements, and ones older than the figure we already have, keep that figure
+    if (keep.end != null && (e.end == null || (keep.src === 'statement' && keep.date > e.date))) { e.end = keep.end; if (keep.date > e.date) e.date = keep.date; }
     rec[key] = e;
   }
   return months;
@@ -67,6 +70,7 @@ export function applyStatement(state, key, parsed) {
 export function ledgerMonths(state, todayIso) {
   const L = ensureLedger(state);
   const set = new Set(Object.keys(L.months));
+  for (const t of state.txns || []) set.add(ym(t.date));
   if (todayIso) set.add(ym(todayIso));
   return [...set].sort();
 }
@@ -102,6 +106,7 @@ export function monthView(state, m) {
   let nw = 0, nwPrev = 0, nwKnown = false, prevKnown = false;
   let putIn = 0, takenOut = 0;
   // like-for-like: only accounts with a figure in both months count towards the change
+  let cashChange = 0, growth = 0;
   let likeCur = 0, likePrev = 0, likeNet = 0, newlyTracked = 0, likeCount = 0, complete = true;
   const spendCats = {}, incomeCats = {};
   let moneyIn = 0, bankInvested = 0;
@@ -121,7 +126,7 @@ export function monthView(state, m) {
       putIn += added; takenOut += withdrawn;
       if (cur && prev) likeNet += added - withdrawn;
     }
-    if (isBank && e) {
+    if (isBank && e && !e.itemised) {
       add(incomeCats, e.incomeCats);
       moneyIn += Object.entries(e.incomeCats || {}).filter(([k]) => !/transfer/i.test(k)).reduce((s, [, v]) => s + v, 0);
       for (const [k, v] of Object.entries(e.cats || {})) {
@@ -130,10 +135,11 @@ export function monthView(state, m) {
       }
     }
     if (a.type === 'card' && e) {
-      add(spendCats, e.cats);
+      if (!e.itemised) add(spendCats, e.cats);
       if (e.bill != null) bills.push({ name: a.name, bill: e.bill, minDue: e.minDue, dueDate: e.dueDate, spend: e.spend, paid: e.paid });
     }
     const change = cur && prev ? sign * (cur.end - prev.end) : null;
+    if (change != null) { if (isBank || a.owed) cashChange += change; else growth += change - added + withdrawn; }
     rows.push({
       key: a.key, name: a.name, type: a.type, owed: a.owed,
       end: cur ? cur.end : null, carried: cur ? cur.month !== m : false,
@@ -143,6 +149,9 @@ export function monthView(state, m) {
       src: e?.src || (cur ? 'carried' : ''),
     });
   }
+  const flows = monthFlows(state, m);
+  add(spendCats, flows.spendCats); add(incomeCats, flows.incomeCats);
+  moneyIn += flows.moneyIn; bankInvested += flows.invested;
   const spending = Object.values(spendCats).reduce((s, v) => s + v, 0);
   const invested = putIn || bankInvested;
   return {
@@ -152,7 +161,8 @@ export function monthView(state, m) {
     change: likeCount ? likeCur - likePrev : null,
     putIn, takenOut, invested,
     putInLike: likeNet,
-    growth: likeCount ? likeCur - likePrev - likeNet : null,
+    growth: likeCount ? growth : null, // investments only: a fuller bank account is not growth
+    cashChange: likeCount ? cashChange : null,
     newlyTracked: likeCount ? newlyTracked : 0,
     complete,
     moneyIn, spending,
