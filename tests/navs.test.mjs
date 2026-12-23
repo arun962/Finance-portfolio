@@ -29,3 +29,11 @@ test('the app cannot contact any other site', () => {
     assert.doesNotMatch(src, /fetch\(\s*[`'"]https?:|sendBeacon|XMLHttpRequest|WebSocket/, f);
   }
 });
+test('AMFI layout with separate Plan and Option columns', () => {
+  const ix = navIndex(parseAmfi(`Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date
+125497;INF200K01T51;-;SBI Small Cap Fund;Direct Plan;Growth Option;198.1;23-Dec-2026
+125494;INF200K01T44;-;SBI Small Cap Fund;Regular Plan;Growth Option;175.5;23-Dec-2026`));
+  assert.deepEqual(ix.funds[0], ['125497', 'SBI Small Cap Fund - Direct Plan - Growth Option', 198.1, '2026-12-23', 'INF200K01T51', '']);
+  assert.equal(ix.find({ name: 'SBI Small Cap Fund Direct Growth' })[0], '125497');
+  assert.equal(ix.find({ name: 'SBI Small Cap Fund' }), null, 'plan unknown: no guess');
+});

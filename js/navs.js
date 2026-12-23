@@ -4,13 +4,20 @@ import { toIsoDate } from './importers.js';
 /** AMFI's text file -> [[code, name, nav, date, isin, isin2]]; funds without a price in the last year are dropped. */
 export function parseAmfi(text) {
   const out = [];
+  let ix = { code: 0, i1: 1, i2: 2, name: 3, plan: -1, option: -1, nav: 4, date: 5 };
+  const isin = (x) => (/^IN[A-Z0-9]{10}$/.test((x || '').trim()) ? x.trim() : '');
   for (const line of String(text).split(/\r?\n/)) {
-    const c = line.split(';');
-    if (c.length < 6 || !/^\d+$/.test(c[0].trim())) continue;
-    const nav = +c[4], date = toIsoDate(c[5]);
+    const c = line.split(';').map((x) => x.trim());
+    if (/^scheme code$/i.test(c[0])) { // the columns have changed before, so find them by heading
+      const at = (re) => c.findIndex((h) => re.test(h));
+      ix = { code: 0, i1: at(/payout|growth/i), i2: at(/reinvest/i), name: at(/scheme name/i), plan: at(/^plan$/i), option: at(/^option$/i), nav: at(/net asset value|^nav$/i), date: at(/^date$/i) };
+      continue;
+    }
+    if (!/^\d+$/.test(c[0])) continue;
+    const nav = +c[ix.nav], date = toIsoDate(c[ix.date]);
     if (!(nav > 0) || !date) continue;
-    const isin = (x) => (/^IN[A-Z0-9]{10}$/.test(x.trim()) ? x.trim() : '');
-    out.push([c[0].trim(), c[3].trim(), nav, date, isin(c[1]), isin(c[2])]);
+    const extra = [c[ix.plan], c[ix.option]].filter((x) => x && x !== '-' && !c[ix.name].toLowerCase().includes(x.toLowerCase()));
+    out.push([c[0], [c[ix.name], ...extra].join(' - '), nav, date, isin(c[ix.i1]), isin(c[ix.i2])]);
   }
   const newest = out.reduce((a, f) => (f[3] > a ? f[3] : a), '');
   return out.filter((f) => new Date(newest) - new Date(f[3]) < 365 * 86400000);
