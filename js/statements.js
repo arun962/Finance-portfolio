@@ -550,8 +550,39 @@ function figureNear(L, re) {
   return null;
 }
 
+/**
+ * LIC's "Statement of Product Value" for a market-linked policy: one column per fund and a Total column, with units,
+ * NAV and value on separate rows, then the cover and all premiums paid since the start.
+ */
+function parseProductValue(pages, text) {
+  const L = pages.flat().map((l) => segments(l)).filter((g) => g.length);
+  const label = (g) => g.map((x) => x.text).join(' ');
+  const nums = (g) => g.slice(1).filter((x) => /^-?[\d,]+(\.\d+)?$/.test(x.text.trim())).map((x) => +x.text.replace(/,/g, ''));
+  const row = (re) => nums(L.find((g) => re.test(label(g)) && nums(g).length) || []);
+  const names = (L.find((g) => /^name\s+of\s+the\s+fund/i.test(g[0].text)) || []).slice(1).map((x) => x.text.trim()).filter((t) => !/^total$/i.test(t));
+  const units = row(/^units\b/i), nav = row(/^nav\s+as\s+on/i), values = row(/^fund\s+value/i);
+  const total = values.length ? values[values.length - 1] : null;
+  const all = names.map((name, i) => ({ name, units: units[i], nav: nav[i], value: values[i] })).filter((x) => x.value > 0);
+  const schemes = all.filter((x) => x.units > 0 && x.nav > 0).map((x) => ({ ...x, cls: fundClass(x.name) }));
+  const verified = total > 0 && all.length > 0 && schemes.length === all.length && schemes.every((x) => times(x.value, x.units, x.nav)) && Math.abs(schemes.reduce((a, x) => a + x.value, 0) - total) < 1;
+  const date = (text.match(/(?:fund\s+value|nav)[^\n]{0,20}as\s+on\s+(\d{4}-\d{2}-\d{2})/i) || text.match(/as\s+on\s+(\d{4}-\d{2}-\d{2})/i) || [])[1] || '';
+  // insurers start every product code (UIN) and end every fund code (SFIN) with their registration number
+  const code = (text.match(/\b(\d{3})[LN]\d{3}V\d{2}\b/) || text.match(/ULIF[\dA-Z/]+?(\d{3})\b/) || [])[1];
+  const out = {
+    kind: 'insurance', insurer: code === '512' || /\bLIC\b|life\s+insurance\s+corporation/i.test(text) ? 'LIC' : code === '111' ? 'SBI Life' : '',
+    policyNo: (text.match(/(?:policy\s*(?:no|number)|registration\s+no)\.?\s*[:\-]?\s*(\d{6,})/i) || [])[1] || '',
+    months: total > 0 && date ? { [ym(date)]: { added: 0, end: total } } : {}, premiums: [], charges: [], schemes: verified ? schemes : [], verified, estimated: false,
+    clash: total > 0 && !verified, unread: [], unreadRows: 0, netPremiums: false,
+    summary: { fundValue: total || null, date, nextDue: '', sumAssured: row(/^insurance\s+cover/i)[0] || null, premium: null, paidTotal: null, paidToDate: row(/^total\s+premium\s+paid\s+from\s+inception/i)[0] || null },
+    current: total > 0 ? { value: total, date } : null,
+  };
+  if (!verified) out.sample = maskSample(pages);
+  return out;
+}
+
 export function parseInsurance(pages) {
   const text = pagesText(pages);
+  if (/statement\s+of\s+product\s+value/i.test(text)) return parseProductValue(pages, text);
   const L = pages.flat().map((l) => { const segs = segments(l); return { segs, text: lineText(segs) }; }).filter((l) => l.segs.length);
   for (const l of L) l.date = l.segs.slice(0, 3).map((g) => dateIn(g.text)).find(Boolean) || '';
   const insurer = /sbi\s*life/i.test(text) ? 'SBI Life' : /life\s+insurance\s+corporation|\bLIC\b/.test(text) ? 'LIC' : '';
@@ -673,6 +704,7 @@ export function parseInsurance(pages) {
 
 // ---------- detection and the one entry point ----------
 export function detectKind(text) {
+  if (/statement\s+of\s+product\s+value/i.test(text)) return 'insurance';
   if (/folio\s*(number|no)/i.test(text) && /summary\s+of\s+holdings/i.test(text) && /unit\s+balance|balance\s+units/i.test(text) && !/consolidated\s+account/i.test(text)) return 'mf';
   if (/CAMSCASWS|KFINCASWS|consolidated\s+account\s+(statement|summary)/i.test(text) && /folio/i.test(text)) return 'cas';
   if (/consolidated\s+account\s+statement/i.test(text) && /\b(NSDL|CDSL)\b/.test(text)) return 'cas';

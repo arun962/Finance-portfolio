@@ -185,3 +185,12 @@ test('SBI Mutual Fund folio statement: units, cost, value and purchases of every
   assert.deepEqual(go(), { added: 3, updated: 0 }); assert.deepEqual(go(), { added: 0, updated: 3 });
   assert.equal(state.holdings[0].units, 900); assert.equal(state.holdings[1].ledger.length, 9);
 });
+test('LIC Statement of Product Value: fund, cover and all premiums paid', async () => {
+  const { pages } = await openPdf(pdfjs, new Uint8Array(fs.readFileSync(fx('lic-product-value.pdf'))));
+  const r = parseStatementPages(pages);
+  assert.deepEqual([r.kind, r.insurer, r.policyNo, r.verified, r.warnings], ['insurance', 'LIC', '123456789', true, []]);
+  assert.deepEqual(r.schemes, [{ name: 'Flexi Smart Growth', units: 4321.987, nav: 13.4567, value: 58159.68, cls: 'equity' }]);
+  assert.deepEqual(r.current, { value: 58159.68, date: '2026-12-22' });
+  assert.deepEqual([r.summary.sumAssured, r.summary.paidToDate], [600000, 60000]);
+  assert.deepEqual(r.months, { '2026-12': { added: 0, end: 58159.68 } }, 'premiums since the start are not one month\'s money');
+});

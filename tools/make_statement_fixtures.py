@@ -287,3 +287,23 @@ def sbi_mf(c):
             L([(84, f'Gross Amount: Rs.{round(a + st)}/-; Stamp Duty Amount', 'l'), (355, f'{st:.2f}', 'l')])
         L([(31, 'Remarks :', 'l'), (113, 'Entry Load: N.A.; Exit Load - For exit within 1 year from the date of allotment: for 10% of units - NIL', 'l')])
 pdf('sbi-mf-folio.pdf', sbi_mf)
+
+# ---------- LIC Statement of Product Value, positions from a real one's disguised layout; all values invented ----------
+def lic_product(c):
+    y = [800]
+    def L(cells, d=14): row(c, y[0], cells, 7); y[0] -= d
+    top = lambda: (L([(207, 'Statement of Product Value', 'l')]), L([(432, 'FORM-Ulip01', 'l')]))
+    r = lambda t, v, x=83: L([(x, t, 'l'), (273, '(Rs)', 'l'), (454, v, 'r'), (566, v, 'r')])
+    top(); L([(26, 'Registration No.', 'l'), (162, '123456789', 'l'), (283, 'Issue Date', 'l'), (369, '15/03/2025', 'l')])
+    L([(26, 'Policy Holder ID', 'l'), (162, '987654321', 'l')]); L([(26, 'Name of Policy Holder', 'l'), (162, 'TEST U', 'l')]); L([(26, 'Address', 'l'), (167, 'C/O TEST, 1/23, SOME ROAD', 'l')]); L([(167, '600001', 'l')]); L([(26, 'PART A', 'l')])
+    L([(57, 'Product', 'l'), (142, 'Premium', 'l'), (217, 'Premium', 'l'), (300, 'Funds', 'l'), (367, 'Units as per', 'l'), (449, 'Value', 'l'), (517, 'Product', 'l')])
+    L([(136, 'Incl. Top-up', 'l'), (214, 'Allocation', 'l'), (294, 'Allocated', 'l'), (364, 'Policy Admin', 'l'), (445, 'per Unit', 'l'), (516, 'Value (A)', 'l')]); L([(428, '(as on 2026-12-22)', 'l')]); L([(56, 'Index Plus', 'l')], 5)
+    L([(166, '60000.0', 'l'), (247, '4800.0', 'l'), (320, '55200.0', 'l'), (393, '4321.987', 'l'), (460, '13.4567', 'l'), (540, '58159.68', 'l')], 5); L([(50, '512L354V01', 'l')]); L([(26, 'PART B', 'l')])
+    L([(29, 'Particulars', 'l'), (369, 'SFIN: ULIF00215/06/23FLSMGF512', 'l')]); L([(29, 'Name of the Fund', 'l'), (362, 'Flexi Smart Growth', 'l'), (512, 'Total', 'l')])
+    L([(29, 'Units (as per Investment management system)', 'l'), (454, '4321.987', 'r'), (566, '4321.987', 'r')]); L([(29, 'Percentage of Allocation', 'l'), (151, '(as on 2026-12-22)', 'l'), (428, '100%%', 'l'), (540, '100%%', 'l')])
+    r('Funds Allocated', '55200.0', 29); [r(k, '0.0') for k in ('Switch In', 'Switch Out', 'Withdrawals')]; L([(29, 'Charges', 'l')]); r('Allocation Charges', '4800.0'); [r(k, '0.0') for k in ('Switch Charge', 'Policy Administration Charge', 'Mortality Charge')]
+    c.showPage(); y[0] = 800; top(); r('Other Charges - Rider', '0.0'); r('Total amount invested in Unit Funds', '55200.00', 29); r('NAV as on 2026-12-22', '13.4567', 29); r('Fund Value (as on 2026-12-22) (B)', '58159.68')
+    q = lambda t, v: L([(29, t, 'l'), (327, '(Rs)', 'l'), (566, v, 'r')])
+    L([(26, 'PART C (Product Summary)', 'l')]); q('Insurance Cover', '600000'); q('Total Premium Paid from inception', '60000.0'); L([(29, 'Total risk premium from inception, for Insurance Cover', 'l')]); q('(including GST, Rider & Others)', '412.55')
+    q('Difference between (A) and (B) (unrealised Gain/Loss)', '0.00'); L([(28, 'For application received before the cut-off time on a business day, the applicable NAV shall be the closing NAV of the same day.', 'l')])
+pdf('lic-product-value.pdf', lic_product)
