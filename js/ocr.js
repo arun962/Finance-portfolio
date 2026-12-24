@@ -1,5 +1,6 @@
 // Some statements (SBI Life's Smart Care PDF is one) hold only pictures of pages. This reads them with text
 // recognition on the phone: the engine is served with the app, and neither the file nor its text goes anywhere.
+import { ruledRows, inkBox, isZero, navStart } from './grid.js';
 const at = (f) => new URL(`../vendor/tesseract/${f}`, import.meta.url).href;
 const MAX_PAGES = 8;
 
@@ -46,6 +47,54 @@ export function linesFromWords(words, scale) {
   return rows.map((r) => ({ baseline: -r.y, chars: mend(r.words.sort((a, b) => a.x0 - b.x0)).map((w) => ({ text: w.text, x0: w.x0, x1: w.x1, h })) }));
 }
 
+async function readCells(worker, page, rows, scale, say) {
+  const base = page.getViewport({ scale: 1 }), big = Math.min(5200 / base.width, 7000 / base.height), k = big / scale;
+  const canvas = await draw(page, big), src = canvas.getContext('2d', { willReadFrequently: true });
+  const cell = document.createElement('canvas'), c2 = cell.getContext('2d', { alpha: false });
+  const read = async (psm, digits) => { await worker.setParameters({ tessedit_pageseg_mode: psm, tessedit_char_whitelist: digits ? '0123456789.,-()' : '' }); return (await worker.recognize(cell, {}, { text: true, blocks: false })).data.text.trim(); };
+  let navX = null;
+  const out = [];
+  for (let i = 0; i < rows.length; i++) {
+    say(i + 1, rows.length);
+    const r = rows[i], cells = [];
+    for (const c of r.cells) {
+      const x = Math.round(c.x0 * k) + 3, y = Math.round(r.y0 * k) + 3, w = Math.round(c.x1 * k) - 3 - x, h = Math.round(r.y1 * k) - 3 - y;
+      const px = w > 4 && h > 4 ? src.getImageData(x, y, w, h) : null, box = px && inkBox(px);
+      let text = '', doubt = false;
+      if (box && navX != null && isZero(px, box)) text = '0';
+      else if (box) {
+        const bw = box.x1 - box.x0 + 1, bh = box.y1 - box.y0 + 1, digits = navX != null && c.x0 >= navX - 2;
+        const lines = digits ? 1 : Math.max(1, Math.round(bh / 45)), up = Math.min(6, Math.max(0.5, (42 * lines) / bh)), pad = 24;
+        cell.width = Math.round(bw * up) + pad * 2; cell.height = Math.round(bh * up) + pad * 2;
+        c2.fillStyle = '#fff'; c2.fillRect(0, 0, cell.width, cell.height); c2.imageSmoothingQuality = 'high';
+        c2.drawImage(canvas, x + box.x0, y + box.y0, bw, bh, pad, pad, Math.round(bw * up), Math.round(bh * up));
+        text = await read(digits ? '7' : '6', digits);
+        if (!text && digits) text = await read('10', true);
+        // nothing on the page proves an opening balance, so it has to read the same at another size
+        if (digits && cells.some((q) => /^[O0Q]P$/i.test(q.text.trim()))) {
+          const up2 = up * 1.35; cell.width = Math.round(bw * up2) + pad * 2; cell.height = Math.round(bh * up2) + pad * 2;
+          c2.fillStyle = '#fff'; c2.fillRect(0, 0, cell.width, cell.height); c2.drawImage(canvas, x + box.x0, y + box.y0, bw, bh, pad, pad, Math.round(bw * up2), Math.round(bh * up2));
+          if ((await read('7', true)) !== text) doubt = true;
+        }
+      }
+      cells.push({ x0: c.x0 / scale, x1: c.x1 / scale, text: text.replace(/\s+/g, ' '), ink: !!box, doubt });
+    }
+    if (navX == null && navStart(cells) >= 0) navX = r.cells[navStart(cells)].x0;
+    out.push({ cells });
+  }
+  canvas.width = canvas.height = cell.width = cell.height = 0;
+  return out;
+}
+
+async function draw(page, scale) {
+  const view = page.getViewport({ scale }), canvas = document.createElement('canvas');
+  canvas.width = Math.round(view.width); canvas.height = Math.round(view.height);
+  const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport: view }).promise;
+  return canvas;
+}
+
 export async function readPictures(pdfjs, bytes, password, say = () => {}) {
   const { createWorker } = (await import('../vendor/tesseract/tesseract.esm.min.js')).default;
   const doc = await pdfjs.getDocument({ data: bytes.slice(), password, verbosity: 0, isEvalSupported: false }).promise;
@@ -57,16 +106,18 @@ export async function readPictures(pdfjs, bytes, password, say = () => {}) {
     for (let p = 1; p <= n; p++) {
       say(p, n);
       const page = await doc.getPage(p), base = page.getViewport({ scale: 1 });
-      const scale = Math.min(2400 / base.width, 3400 / base.height), view = page.getViewport({ scale });
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(view.width); canvas.height = Math.round(view.height);
-      const ctx = canvas.getContext('2d', { alpha: false });
-      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      await page.render({ canvasContext: ctx, viewport: view }).promise;
+      const scale = Math.min(Math.max(2400, base.width > base.height ? 3200 : 0) / base.width, 3400 / base.height);
+      const canvas = await draw(page, scale), ctx = canvas.getContext('2d');
+      const rows = ruledRows(ctx.getImageData(0, 0, canvas.width, canvas.height)), wide = rows.some((r) => r.cells.length >= 12);
+      if (wide) { ctx.fillStyle = '#fff'; for (const r of rows) ctx.fillRect(0, r.y0 - 2, canvas.width, r.y1 - r.y0 + 4); } // read cell by cell below
+      await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
       const { data } = await worker.recognize(canvas, {}, { blocks: true, text: false });
       const words = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((x) => x.lines.flatMap((l) => l.words)));
-      pages.push({ lines: linesFromWords(words.filter((w) => w.confidence > 25), scale) });
-      canvas.width = canvas.height = 0; page.cleanup();
+      const lines = linesFromWords(words.filter((w) => w.confidence > 25), scale);
+      canvas.width = canvas.height = 0;
+      if (wide) lines.table = await readCells(worker, page, rows, scale, (a, b) => say(p, n, a, b));
+      pages.push({ lines });
+      page.cleanup();
     }
   } finally { await worker.terminate(); await (doc.destroy ? doc.destroy() : doc.loadingTask?.destroy?.()); }
   return pages;

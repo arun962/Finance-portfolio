@@ -27,6 +27,7 @@ export function disguise(pages, limit = 170) {
       out.push(cells.join(' | '));
     }
     flush();
+    if (lines.table) { out.push('table, cell by cell:'); for (const r of lines.table) out.push(r.cells.map((c) => `${Math.round(c.x0)}:${c.text ? mask(c.text).trim() : c.ink ? '?' : ''}`).join(' | ')); }
   });
   // the summary is often at the end, so a long file loses its middle
   return (out.length > limit ? [...out.slice(0, limit * 0.65), '   (…)', ...out.slice(-limit * 0.35)] : out).join('\n');

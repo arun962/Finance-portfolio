@@ -3,6 +3,8 @@
 // (SBI Card and others), the EPF member passbook, the NPS transaction statement (Protean / KFintech / CAMS)
 // and insurance documents (SBI Life, LIC). Pure functions on positioned text lines (see caspdf.js) or on
 // spreadsheet rows, so they are testable in Node.
+import { disguise } from './layout.js';
+import { unitTable } from './grid.js';
 import { num, toIsoDate } from './importers.js';
 
 // ---------- small helpers ----------
@@ -24,6 +26,7 @@ export function dateIn(s) {
   return m ? toIsoDate(m[1].replace(/\s+/g, ' ')) : '';
 }
 
+// (unit tables read from pictures live in grid.js)
 // ---------- positioned text -> segments ----------
 /** Split a line into cells where the gap between characters is wider than a normal space. */
 export function segments(line) {
@@ -213,7 +216,8 @@ export function chainScore(txns) {
   for (let i = 1; i < chron.length; i++) if (Math.abs(chron[i].balance - chron[i - 1].balance - chron[i].amount) < 0.011) ok++;
   return ok / (chron.length - 1);
 }
-const maskSample = (pages) => pages.flatMap((p) => p).slice(0, 45).map((l) => segments(l).map((x) => x.text).join(' | ').replace(/\d{9,}/g, (m) => '•'.repeat(m.length - 4) + m.slice(-4))).filter(Boolean);
+// shown on screen and often copied out for help, so it never holds real names or figures
+const maskSample = (pages) => (pages.some((p) => p.length || p.table) ? disguise(pages).split('\n') : []);
 
 // ---------- spending categories ----------
 export const CATEGORIES = [
@@ -585,8 +589,9 @@ export function parseInsurance(pages) {
   if (/statement\s+of\s+product\s+value/i.test(text)) return parseProductValue(pages, text);
   const L = pages.flat().map((l) => { const segs = segments(l); return { segs, text: lineText(segs) }; }).filter((l) => l.segs.length);
   for (const l of L) l.date = l.segs.slice(0, 3).map((g) => dateIn(g.text)).find(Boolean) || '';
+  const table = unitTable(pages.flatMap((p) => p.table || []), dateIn);
   const insurer = /sbi\s*life/i.test(text) ? 'SBI Life' : /life\s+insurance\s+corporation|\bLIC\b/.test(text) ? 'LIC' : '';
-  const policyNo = (text.match(/policy\s*(?:no|number|id)\.?\s*[:\-]?\s*((?=[A-Z0-9]*\d{4})[A-Z0-9]{7,})/i) || text.match(/\b(\d[A-Z]\d{9})\b/) || (/policy/i.test(text) ? text.match(/\b(\d{9}|\d{11})\b/) : null) || [])[1] || '';
+  const policyNo = (text.match(/policy\s*(?:no|number|id)\.?\s*[:\-]?\s*((?=[A-Z0-9]*\d{4})[A-Z0-9]{7,})/i) || text.match(/\b(\d[A-Z]\d{9})\b/) || (/policy/i.test(text) ? text.match(/^\s*(?:policy\s+)?No\.?\s*[:.]\s*([\dA-Z]*\d{6,})/im) || text.match(/\b(\d{9}|\d{11})\b/) : null) || [])[1] || '';
 
   // ---- transactions: work out which column is which from the arithmetic
   const rows = L.map((l, i) => ({ i, l, f: figures(l.segs).map((x) => x.v) })).filter((r) => r.l.date && r.f.length >= 3);
@@ -698,6 +703,28 @@ export function parseInsurance(pages) {
     summary: { fundValue: value ?? null, date: value ? asOn : '', nextDue: nextDue || '', sumAssured: sumAssured?.value ?? null, premium, paidTotal, paidToDate },
     current: value ? { value, date: asOn || '' } : null,
   };
+  // SBI Life prints "FUP", the first premium not yet paid: it is the next due date, and with the start date and
+  // the frequency it tells how many premiums have been paid
+  const start = d('risk(?:\\s+commencement)?\\s+date'), fup = d('\\bFUP(?:\\s+date)?'), every = { monthly: 1, quarterly: 3, half: 6, annually: 12, annual: 12, yearly: 12 }[(text.match(/premium\s+frequency\W*(monthly|quarterly|half|annually|annual|yearly)/i) || [])[1]?.toLowerCase()];
+  if (fup) {
+    out.summary.nextDue ||= fup;
+    const gap = start && every ? ((+fup.slice(0, 4) - +start.slice(0, 4)) * 12 + (+fup.slice(5, 7) - +start.slice(5, 7))) / every : 0;
+    if (gap >= 1 && Number.isInteger(gap) && premium >= 100) { out.summary.paidToDate ??= gap * premium; out.premiumsCounted = gap; }
+  }
+  if (table) {
+    const sure = table.printed != null && Math.abs(table.printed - table.total) <= Math.max(1, table.printed * 0.002);
+    const use = table.funds.length > 0 && table.opened && !table.unclear && !table.badFunds.length && !table.unread && table.funds.every((x) => x.units > 0 && x.nav > 0);
+    const value2 = table.printed || (use ? table.total : null);
+    Object.assign(out, { schemes: use ? table.funds.map((x) => ({ ...x, cls: fundClass(x.name) })) : [], unread: [], unreadRows: table.unread, tableUnproved: !use, verified: use && sure && !table.unread, estimated: use && !sure, clash: false, netPremiums: true,
+      premiums: table.txns.filter((t) => /^(RP|TP|FP)$/.test(t.code) && t.amount > 0).map((t) => ({ date: t.date, amount: t.amount })), charges: table.txns.filter((t) => /^(PR|AF|ADM|SF|PCD|BCD|GCD)$/.test(t.code) && t.amount).map((t) => ({ date: t.date, what: { PR: 'Risk premium', AF: 'Administration fee', ADM: 'Administration charge' }[t.code] || 'Charge', amount: Math.abs(t.amount) })) });
+    out.months = {};
+    for (const p of out.premiums) { const r = (out.months[ym(p.date)] ||= { added: 0 }); r.added += p.amount; }
+    out.current = value2 ? { value: value2, date: table.date } : null;
+    out.summary.fundValue = value2; out.summary.date = value2 ? table.date : '';
+    if (value2) (out.months[ym(table.date)] ||= { added: 0 }).end = value2;
+    if (!out.verified) out.sample = maskSample(pages);
+    return out;
+  }
   if ((/\bNAV\b|unit\s+statement/i.test(text) && !verified) || (!out.current && !premiums.length)) out.sample = maskSample(pages);
   return out;
 }
@@ -788,7 +815,8 @@ function warningsFor(p) {
   if (p.kind === 'nps' && p.clash) w.push('The scheme figures do not fully agree with each other. Compare them with the statement before saving.');
   if (p.kind === 'insurance' && p.clash) w.push('The funds do not add up to the total printed on the statement. Compare them before saving.');
   if (p.kind === 'insurance' && p.estimated) w.push('No fund summary was found, so the value is the units left × the last NAV on the statement. Compare it with the app before saving.');
-  if (p.kind === 'insurance' && !p.current && !p.premiums?.length) w.push('Neither a fund value nor premium payments were found in this document.');
+  if (p.kind === 'insurance' && p.tableUnproved) w.push('The small figures in the units table could not be read reliably, so no fund value is shown. Type it below from the Smart Care app.');
+  else if (p.kind === 'insurance' && !p.current && !p.premiums?.length) w.push('Neither a fund value nor premium payments were found in this document.');
   return w;
 }
 

@@ -646,7 +646,7 @@ function stmtSummaryHtml(p) {
   if (p.kind === 'nps') return li('PRAN', p.pran ? `••${esc(p.pran.slice(-4))}` : null) + li('Value', s.value != null ? `${money(s.value, 2)} <small class="muted">${s.date ? `on ${fmtDate(s.date)}` : ''}</small>` : null) + li('Total contributed', s.contributions != null ? money(s.contributions) : null)
     + (p.schemes || []).map((x) => li(`${esc(schemeName(x.name))}<div class="muted small">${unitsNav(x)}</div>`, money(x.value, 2))).join('')
     + li('Contributions in this file', p.contribs?.length ? `${p.contribs.length}, ${money(p.contribs.reduce((a, c) => a + c.amount, 0))}` : 'none found');
-  return li('Insurer', esc(p.insurer || '—')) + li('Policy', esc(p.policyNo || '—')) + li('Fund value', s.fundValue != null ? money(s.fundValue, 2) : null) + li('Total premiums paid so far', s.paidToDate ? money(s.paidToDate, 2) : null) + li('Next premium due', s.nextDue ? fmtDate(s.nextDue) : null) + li('Sum assured', s.sumAssured ? money(s.sumAssured) : null) + (p.schemes || []).map((x) => li(`${esc(schemeName(x.name))}<div class="muted small">${unitsNav(x)}</div>`, money(x.value, 2))).join('') + li(p.netPremiums ? 'Invested from premiums, after charges' : 'Premiums in this document', p.premiums?.length ? money(p.premiums.reduce((a, x) => a + x.amount, 0)) : null);
+  return li('Insurer', esc(p.insurer || '—')) + li('Policy', esc(p.policyNo || '—')) + li('Fund value', s.fundValue != null ? money(s.fundValue, 2) : null) + li(p.premiumsCounted ? `Premiums paid so far (${p.premiumsCounted} counted from the dates)` : 'Total premiums paid so far', s.paidToDate ? money(s.paidToDate, 2) : null) + li('Next premium due', s.nextDue ? fmtDate(s.nextDue) : null) + li('Sum assured', s.sumAssured ? money(s.sumAssured) : null) + (p.schemes || []).map((x) => li(`${esc(schemeName(x.name))}<div class="muted small">${unitsNav(x)}</div>`, money(x.value, 2))).join('') + li(p.netPremiums ? 'Invested from premiums, after charges' : 'Premiums in this document', p.premiums?.length ? money(p.premiums.reduce((a, x) => a + x.amount, 0)) : null);
 }
 function stmtMonthsHtml(p) {
   const ms = Object.keys(p.months || {}).sort();
@@ -663,7 +663,7 @@ function stmtMonthsHtml(p) {
 function stmtPreviewHtml() {
   const p = stmt.parsed;
   const targets = stmtTargets(p);
-  const saveable = Object.keys(p.months || {}).length > 0;
+  const saveable = Object.keys(p.months || {}).length > 0 || (p.kind === 'insurance' && !!(p.summary.paidToDate || p.summary.nextDue));
   return `<div class="card" id="stmt-preview"><h2>${esc(St.KIND_LABEL[p.kind] || 'Statement')}${saveable ? '' : ' — nothing could be read'}</h2>
     <div class="muted small">${esc(stmt.fileName)} · read on this phone, nothing uploaded</div>
     ${(p.warnings || []).map((w) => `<div class="callout warn small">${esc(w)}</div>`).join('')}
@@ -671,10 +671,11 @@ function stmtPreviewHtml() {
     ${stmtMonthsHtml(p)}
     ${p.txns?.length ? `<details class="small"><summary>See all ${p.txns.length} transactions</summary><ul class="txns">${p.txns.map((t) => `<li class="txn"><span class="grow"><b>${esc(M.payee(t.desc))}</b><small class="muted">${fmtDate(t.date)}</small></span><b class="${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${money(Math.abs(t.amount), 2)}</b></li>`).join('')}</ul></details>` : ''}
     ${p.sample ? `<details class="small" open><summary>What the reader saw in this file</summary>
-      <p class="muted">This shows your own figures, so keep it to yourself. To get the reader fixed, use <b>A statement isn't read properly?</b> on the Add page. You can still get your transactions in: open the PDF, select everything, copy, and paste it into the box on this page.</p>
-      <button class="btn small primary" data-action="to-paste">Paste the text instead</button>
+      <p class="muted">Numbers show as 9 and names as Xxxx, so it can be sent for fixing. Look through it first.</p>
+      <button class="btn small primary" data-action="stmt-copy">Copy</button> ${p.kind === 'bank' || p.kind === 'card' || p.kind === 'unknown' ? '<button class="btn small" data-action="to-paste">Paste the text instead</button>' : ''}
       <pre class="sample" id="stmt-sample">${esc(p.sample.length ? p.sample.join('\n') : '(no text found: the PDF may be a scanned image)')}</pre>
       </details>` : ''}
+    ${p.kind === 'insurance' && p.tableUnproved && !p.current ? '<label class="field"><span>Fund value shown in the Smart Care app (optional)</span><input id="stmt-fundvalue" type="number" inputmode="decimal" min="0" step="any" placeholder="₹"></label>' : ''}
     ${saveable ? `<label class="field"><span>Save to</span><select data-stmttarget>
       ${targets.map((t) => `<option value="${t.key}" ${stmt.target === t.key ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
       <option value="new" ${stmt.target === 'new' ? 'selected' : ''}>New account: ${esc(newAccountName(p))}</option></select>
@@ -760,6 +761,8 @@ const scaleMonths = (months, k) => Object.fromEntries(Object.entries(months).map
 
 function saveStatement() {
   const { fileName, parsed, target } = stmt;
+  const typed = +($('#stmt-fundvalue')?.value || 0);
+  if (typed > 0) { const date = todayIso(); parsed.current = { value: typed, date }; Object.assign(parsed.summary, { fundValue: typed, date }); (parsed.months[date.slice(0, 7)] ||= { added: 0 }).end = typed; }
   stmt = null;
   storeStatement(fileName, parsed, target);
   pump();
@@ -1516,7 +1519,7 @@ async function openAnyPdf(file) {
   if (chars < 40 * opened.pages.length) {
     toast('This PDF is a picture. Reading it takes a minute…');
     const { readPictures } = await import('./ocr.js');
-    try { opened.pages = await readPictures(pdfjs, bytes, opened.password, (p, n) => toast(`Reading the picture: page ${p} of ${n}…`)); opened.ocr = true; }
+    try { opened.pages = await readPictures(pdfjs, bytes, opened.password, (p, n, a, b) => toast(a ? `Reading the table: row ${a} of ${b}…` : `Reading the picture: page ${p} of ${n}…`)); opened.ocr = true; }
     catch (e) { console.error(e); throw new Error('this PDF is a picture, and reading pictures did not work. Check your connection the first time you do this, then try again'); }
   }
   return { opened, casFromPages };

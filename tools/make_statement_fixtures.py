@@ -307,3 +307,35 @@ def lic_product(c):
     L([(26, 'PART C (Product Summary)', 'l')]); q('Insurance Cover', '600000'); q('Total Premium Paid from inception', '60000.0'); L([(29, 'Total risk premium from inception, for Insurance Cover', 'l')]); q('(including GST, Rider & Others)', '412.55')
     q('Difference between (A) and (B) (unrealised Gain/Loss)', '0.00'); L([(28, 'For application received before the cut-off time on a business day, the applicable NAV shall be the closing NAV of the same day.', 'l')])
 pdf('lic-product-value.pdf', lic_product)
+
+# ---------- SBI Life transaction cum unit statement: 13 funds, each NAV + Units, on one landscape page; all values invented ----------
+def sbi_life_wide(c):
+    W, H = 842, 595; c.setPageSize((W, H))
+    t = lambda x, y, s, z=7: (c.setFont('Helvetica', z), c.drawString(x, y, s))
+    t(330, 570, 'TRANSACTION CUM UNIT STATEMENT', 9); t(700, 570, 'Date: 31/08/2026')
+    t(30, 550, 'Policy Holder Name'); t(130, 550, 'TEST PERSON'); t(430, 550, 'Address1'); t(500, 550, 'SBI LIFE INSURANCE CO LTD')
+    for i, (a, b, d, e) in enumerate([('Policy No:', '1K999912345', 'Plan Name', 'SBI Life - Sample Unit Plan'), ('Risk Date', '15/06/2024', 'UIN', '111L999V01'), ('FUP', '15/06/2027', 'Policy Term', '020'), ('Maturity Date', '15/06/2044', 'Premium Frequency', 'Annually'), ('Status', 'Premium paying', 'Premium Amount', '60000.00')]):
+        y = 520 - i * 13; t(30, y, a); t(130, y, b); t(430, y, d); t(530, y, e)
+    t(30, 440, 'Transaction Details')
+    funds = ['Equity Fund', 'Growth Fund', 'Balanced Fund', 'Bond Fund', 'Money Market', 'Equity Optimiser', 'Top 300 Fund', 'P/E Managed', 'Midcap Fund', 'Pure Fund', 'Corporate Bond', 'Bond Optimiser', 'Discontinued']
+    nav = [198.4512, 96.1208, 71.3306, 48.2217, 34.7719, 52.9034, 57.1025, 38.4401, 61.7733, 29.8842, 17.2093, 22.4418, 26.1175]
+    lead = [30, 72, 98, 140]; w = (812 - 140) / 26
+    xs = lead + [140 + w * i for i in range(1, 27)]
+    hold = {0: 180.40211, 8: 402.11873}; rows = [('14/06/2026', 'OP', None, 1.0, {k: v for k, v in hold.items()})]
+    for d, code, amt, f in [('15/06/2026', 'RP', 58200.0, 1.004), ('15/06/2026', 'PR', -112.4, 1.004), ('15/07/2026', 'PR', -113.1, 1.021), ('15/08/2026', 'PR', -111.7, 1.037)]:
+        u = {k: round(amt / 2 / round(nav[k] * f, 4), 5) for k in hold}; rows.append((d, code, amt, f, u))
+        for k in hold: hold[k] += u[k]
+    ys = [430, 410, 398] + [398 - 12 * (i + 1) for i in range(len(rows))]
+    c.setLineWidth(.4)
+    for y in ys: c.line(30, y, 812, y)
+    for i, x in enumerate(xs): c.line(x, 430 if i < 4 or i % 2 == 1 else 410, x, ys[-1])
+    Z = 4.6
+    for a, b, s in [(30, 72, 'Date'), (72, 98, 'Type'), (98, 140, 'Amount')]: t(a + 3, 418, s, 5)
+    for i, n in enumerate(funds):
+        p = n.split(' '); t(140 + 2 * w * i + 3, 422, p[0], 5); t(140 + 2 * w * i + 3, 414, ' '.join(p[1:]), 5); t(140 + 2 * w * i + 4, 402, 'NAV', 5); t(140 + 2 * w * i + w + 3, 402, 'UNITS', 5)
+    for r, (d, code, amt, f, u) in enumerate(rows):
+        y = ys[r + 3] + 4; t(33, y, d, Z + .8); t(76, y, code, Z + .8); t(101, y, f'{amt:.2f}' if amt else '0', Z + .8)
+        for i, n in enumerate(nav): t(140 + 2 * w * i + 1.5, y, f'{n * f:.4f}', Z); t(140 + 2 * w * i + w + 1.5, y, f'{u[i]:.5f}' if i in u else '0', Z)
+    last = {k: round(hold[k], 5) for k in hold}; print('WIDE', last, round(sum(last[k] * round(nav[k] * 1.037, 4) for k in last), 2))
+    t(30, 200, 'Transaction Code'); t(30, 188, 'OP - Opening Balance'); t(200, 188, 'PR - Risk Premium'); t(400, 188, 'RP - Renewal Premium Received')
+pdf('sbi-life-wide.pdf', sbi_life_wide)
