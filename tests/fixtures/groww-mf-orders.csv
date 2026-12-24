@@ -1,0 +1,10 @@
+Name,Test User
+Mutual Fund Order History,01-01-2024 to 24-12-2026
+
+Scheme Name,Transaction Type,Units,NAV,Amount,Folio No.,Date,Status
+SBI Small Cap Fund Direct Growth,PURCHASE,60.000,100.00,"6,000.00",1234567,05 Jan 2025,Completed
+SBI Small Cap Fund Direct Growth,SIP PURCHASE,40.456,150.00,"6,068.40",1234567,05 Dec 2025,Completed
+SBI Small Cap Fund Direct Growth,PURCHASE,20.000,180.00,"3,600.00",1234567,05 Jun 2026,Completed
+SBI Small Cap Fund Direct Growth,PURCHASE,20.000,180.00,"3,600.00",1234567,06 Jun 2026,Failed
+Parag Flexi Cap Fund Direct Growth,PURCHASE,100.000,50.00,"5,000.00",998877,05 Jan 2025,Completed
+Parag Flexi Cap Fund Direct Growth,REDEEM,100.000,80.00,"8,000.00",998877,05 May 2026,Completed

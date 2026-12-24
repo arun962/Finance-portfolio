@@ -5,6 +5,7 @@ import { audit } from './audit.js';
 import { daysBetween, isoDate } from './finance.js';
 import { upcoming, insights, holdingValue } from './insights.js';
 import { signature } from './remind.js';
+import { gainsView } from './gains.js';
 
 const isManual = (h) => !(+h.units > 0 && +h.price > 0) && !(h.type === 'insurance' && h.policyKind === 'term');
 const lastTouched = (h) => h.updatedAt || h.lastImported || null;
@@ -165,6 +166,11 @@ export function todoList(state, today = new Date(), limit = 6) {
     out.push({ id: 'backup', level: 'warning', title: backed ? 'Save a new backup' : 'Save your first backup', detail: backed ? `The last one is ${since} days old.` : 'Your data is only on this phone. Without a backup, losing the phone means losing it.', action: 'backup', month: nowIso.slice(0, 7), label: 'Save' });
   }
 
+  // the tax-free limit on long-term gains does not carry over, so mention it while there is time to use it
+  if (/-0[1-3]-/.test(nowIso)) {
+    const g = gainsView(state, nowIso), id = `gap:gains:${g.fy}`;
+    if (g.booked >= 5000 && !state.audit?.ok?.[id]) out.push({ id, level: 'info', title: `Book up to ₹${Math.round(g.booked).toLocaleString('en-IN')} of profit tax-free`, detail: 'This year\'s limit ends on 31 March.', action: 'gains' });
+  }
   for (const i of insights(state, today)) {
     if (i.level !== 'critical' && i.level !== 'serious') continue;
     if (/income|expenses|recorded$/i.test(i.title)) continue; // missing details are not urgent: they stay under suggestions

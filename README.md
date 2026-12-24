@@ -18,6 +18,7 @@ A private, local-first wealth dashboard for an Indian investor: portfolio tracke
 | **Reminders** | Next 30 days of SIPs, card bills, EMIs, premiums and your own reminders, with a check that your bank balance covers them. Payments found in statements tick themselves off. **Add to my calendar** writes a year of 9 am events with no amounts, and no names unless you choose. App alerts go through the service worker. |
 | **Trends and statements** | Money can be filtered to one bank account or one card's bill period; Trends shows categories month by month, regular payments and top payees. Investments shows what money earned: market gain, EPF interest, savings interest. |
 | **Year** | April to March: money in, spent, invested, tax-time figures (bank interest, EPF, premiums), and a spreadsheet of the year's transactions. |
+| **Capital gains** | How much of the yearly ₹1.25 lakh tax-free limit on shares and equity funds is left, which units to sell to use it (oldest first, held over 12 months), gains booked per year, and an estimate of the tax. Built from Groww order history, folio statements or logged purchases. |
 | **Family sheet** | Every account with its nominee, who to call and where papers are, to print. Amounts only if asked. |
 | **Guide and tour** | First steps that tick themselves off, help for each screen (the **?** next to its title), questions, a glossary, and a live tour. Text lives in `js/guide.js`: update it when a screen changes. |
 | **Backups** | Files can be locked with their own password (AES-256-GCM). The app asks for a new backup every 35 days. |
@@ -72,6 +73,7 @@ js/finance.js         pure finance maths (tested)
 js/store.js           state, localStorage, backup, demo data
 js/analytics.js       spending by account / bill, trends, EPF and bank interest
 js/guide.js           walkthrough text and tour stops
+js/gains.js           capital gains: oldest-first lots, tax-free limit, what to sell
 js/remind.js          a year of reminders: .ics calendar export and app alerts
 js/insights.js        portfolio summary, goal status, reminders, suggestions
 js/lessons.js         daily lessons + quizzes

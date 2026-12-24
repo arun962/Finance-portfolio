@@ -52,14 +52,17 @@ export function parseFolio(pages) {
     if (!(h.units > 0.0001)) { skipped.push(`${name} (no units left)`); continue; }
     const sec = sections.get(code) || [...sections.values()].find((s) => same(s.raw) === same(h.raw)) || null;
     const rows = sec?.rows || [], end = rows.length ? rows[rows.length - 1].bal : null;
-    if (end != null && Math.abs(end - h.units) > 0.01) warnings.push(`${name}: the transactions end at ${end} units but the summary shows ${h.units}; a row may have been missed.`);
+    const from = toIsoDate(per?.[1]), upto = toIsoDate(per?.[2]), earlier = upto && upto < h.navDate && new Date(h.navDate) - new Date(upto) > 7 * 864e5; // rows of an older period, summary of today
+    const open = rows.length ? Math.max(0, Math.round((rows[0].bal + (rows[0].out ? 1 : -1) * rows[0].units) * 1000) / 1000) : sec?.open;
+    if (end != null && !earlier && Math.abs(end - h.units) > 0.01) warnings.push(`${name}: the transactions end at ${end} units but the summary shows ${h.units}; a row may have been missed.`);
     const money = (r) => Math.round((r.amount + (r.out ? 0 : r.duty)) * 100) / 100;
     items.push({
       importKey: `cas:${sec?.isin || code || name}:${folio}`, name, type: 'mutual_fund', assetClass: classify(name, sec?.isin || 'INF').assetClass,
       units: h.units, price: h.nav, value: h.value, invested: h.cost > 0 ? h.cost : null, isin: sec?.isin || '', schemeCode: '', navDate: h.navDate, folio,
       // a yearly return is only true when the history starts from zero units
       txns: rows.length && sec.open === 0 ? rows.map((r) => ({ date: r.date, amount: r.out ? -money(r) : money(r), units: r.out ? -r.units : r.units })) : [],
-      ledger: rows.map((r) => ({ date: r.date, what: r.what, amount: money(r), type: r.out ? 'out' : 'in' })),
+      ledger: rows.map((r) => ({ date: r.date, what: r.what, amount: money(r), type: r.out ? 'out' : 'in', units: r.units })),
+      opening: open != null && (from || rows[0]?.date) ? { date: from || rows[0].date, units: open } : null,
       startDate: '', ownFolio: true, note: /regular/i.test(name) ? 'Regular plan (distributor commission)' : '',
     });
   }

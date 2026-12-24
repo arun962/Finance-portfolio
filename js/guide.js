@@ -41,6 +41,13 @@ export const SECTIONS = [
     '<b>Useful at tax time</b> collects bank interest, EPF and premiums paid in the year.',
     '<b>Download transactions</b> saves the year as a spreadsheet file.'],
     notes: ['It covers only the statements you have added. Months without one are listed.'] },
+  { id: 'gains', icon: 'coins', title: 'Capital gains', lead: 'How much profit you can take each year without tax.', steps: [
+    'In Groww, download your <b>Order history</b> from your first purchase until today, and pick it here.',
+    'The top card shows how much of the yearly \u20b91.25 lakh limit is left.',
+    '<b>You could book now</b> lists what to sell to use it, counting only units held over 12 months.',
+    'If the app asks whether a fund is taxed as equity, check the fund\'s page and answer once.',
+    'Sold something elsewhere? Enter that profit too, because it uses the same limit.'],
+    notes: ['The limit starts fresh every April. What you don\'t use is lost.', 'If purchases don\'t add up to the units you hold, the app says so and leaves that fund out.', 'It is an estimate. Use your broker\'s capital gains report for your tax return.'] },
   { id: 'planner', icon: 'target', title: 'Goals', lead: 'How much to invest each month for each goal.', steps: [
     'Tap <b>+ Add goal</b> and enter the amount in today\'s money and the year you need it.',
     'Compare <b>Your SIP</b> with <b>SIP needed</b>.',

@@ -1,12 +1,12 @@
 // Offline support: serve the app shell from cache; a new CACHE name installs the next version whole.
 // Only same-origin files are cached; the daily price list, navs.json, always comes from the network.
-const CACHE = 'wealth-os-v23'; // bump on every release so phones pick up new files
+const CACHE = 'wealth-os-v24'; // bump on every release so phones pick up new files
 const INBOX = 'wealth-os-inbox'; // files shared to the app, kept only until the page reads them
 const OCR = 'wealth-os-ocr-1'; // the text-recognition engine (7 MB): fetched the first time a picture PDF is read, then kept
 const REMIND = 'wealth-os-remind'; // which days have something due (no names or amounts), written by the page when alerts are on
 const SHELL = [
   './', 'index.html', 'css/styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/finance.js', 'js/store.js', 'js/insights.js', 'js/lessons.js', 'js/importers.js', 'js/caspdf.js', 'js/tasks.js', 'js/statements.js', 'js/ledger.js', 'js/passwords.js', 'js/money.js', 'js/audit.js', 'js/analytics.js', 'js/guide.js', 'js/remind.js', 'js/navs.js', 'js/layout.js', 'js/folio.js', 'js/ocr.js', 'js/grid.js', 'js/vault.js', 'js/lock.js', 'js/icons.js',
+  'js/app.js', 'js/finance.js', 'js/store.js', 'js/insights.js', 'js/lessons.js', 'js/importers.js', 'js/caspdf.js', 'js/tasks.js', 'js/statements.js', 'js/ledger.js', 'js/passwords.js', 'js/money.js', 'js/audit.js', 'js/analytics.js', 'js/gains.js', 'js/guide.js', 'js/remind.js', 'js/navs.js', 'js/layout.js', 'js/folio.js', 'js/ocr.js', 'js/grid.js', 'js/vault.js', 'js/lock.js', 'js/icons.js',
   'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
   'fonts/hanken-grotesk-latin-wght-normal.woff2', 'fonts/hanken-grotesk-latin-ext-wght-normal.woff2',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png',

@@ -184,6 +184,7 @@ test('SBI Mutual Fund folio statement: units, cost, value and purchases of every
   assert.deepEqual(r.items.map((i) => i.isin), ['INF200KA1Q99', 'INF200K01TE8', 'INF200K01800']);
   for (const i of r.items) assert.ok(Math.abs(i.units * i.price - i.value) < 0.1, i.name);
   assert.equal(r.items[0].name, 'SBI Balanced Advantage Fund - Regular Growth');
+  assert.ok(r.items.every((i) => i.opening && Math.abs(i.opening.units + i.ledger.reduce((a, c) => a + (c.type === 'in' ? c.units : -c.units), 0) - i.units) < 0.01), 'opening and purchases add up to the units held');
   assert.equal(r.items[0].ledger.length, 9); assert.ok(r.items[0].ledger.every((c) => c.amount === 500), 'stamp duty is part of what was paid, also across a page break');
   assert.equal(r.items[0].txns.length, 0, 'history that starts with old units gives no yearly return'); assert.equal(r.items[1].txns.length, 1);
   // the same fund in Groww, with other units, is other money

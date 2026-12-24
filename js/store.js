@@ -58,6 +58,7 @@ export function emptyState() {
     sips: [],
     goals: [],
     cards: [],
+    orders: [], // executed buys and sells of shares and funds, for capital gains
     reminders: [], // your own: [{id, name, amount, date, every: months, 0 = once}]
     trades: [],
     journal: [],
@@ -93,7 +94,7 @@ export function migrate(s) {
   out.setup = { ...base.setup, ...(s.setup || {}) };
   for (const k of ['catRules', 'budgets']) if (!out[k] || typeof out[k] !== 'object') out[k] = {};
   out.ledger = s.ledger && typeof s.ledger.months === 'object' ? s.ledger : { months: {} };
-  for (const k of ['holdings', 'liabilities', 'sips', 'goals', 'cards', 'trades', 'journal', 'history', 'txns', 'reminders']) {
+  for (const k of ['holdings', 'liabilities', 'sips', 'goals', 'cards', 'trades', 'journal', 'history', 'txns', 'reminders', 'orders']) {
     if (!Array.isArray(out[k])) out[k] = [];
   }
   out.holdings.forEach((h) => {

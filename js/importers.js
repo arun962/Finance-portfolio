@@ -165,14 +165,15 @@ export const HOLDING_COLUMNS = {
 };
 
 export const TRADE_COLUMNS = {
-  symbol: ['symbol', 'stock name', 'scrip name', 'instrument', 'security name', 'name', 'stock', 'scrip'],
+  symbol: ['symbol', 'stock name', 'scrip name', 'scheme name', 'fund name', 'instrument', 'security name', 'name', 'stock', 'scrip', 'scheme'],
   isin: ['isin'],
-  date: ['trade date', 'order execution time', 'execution date', 'order date', 'date', 'trade time', 'time'],
+  date: ['trade date', 'order execution time', 'execution date', 'allotment date', 'transaction date', 'order date', 'date', 'trade time', 'time'],
   side: ['trade type', 'buy sell', 'buy/sell', 'transaction type', 'order type', 'side', 'type'],
-  qty: ['quantity', 'qty', 'filled qty', 'executed qty', 'traded qty'],
-  price: ['price', 'trade price', 'avg price', 'average price', 'execution price', 'rate', 'traded price'],
+  qty: ['quantity', 'qty', 'filled qty', 'executed qty', 'traded qty', 'units', 'units allotted'],
+  price: ['price', 'trade price', 'avg price', 'average price', 'execution price', 'rate', 'traded price', 'nav', 'purchase nav'],
   value: ['value', 'trade value', 'amount', 'net amount', 'order value'],
   charges: ['charges', 'total charges', 'brokerage', 'fees'],
+  folio: ['folio no', 'folio number', 'folio'],
   orderId: ['trade id', 'order id', 'exchange order id', 'trade no', 'order no'],
 };
 
@@ -440,6 +441,29 @@ function mkTrade(symbol, p, exitDate, open = false) {
   return t;
 }
 
+/** Every executed buy and sell, for working out capital gains. */
+export function ordersFromTable(rows, headerIdx, map) {
+  const items = [], warnings = [];
+  const get = (r, k) => (map[k] >= 0 ? r[map[k]] : undefined), header = (rows[headerIdx] || []).map(norm);
+  const nameAt = header.findIndex((h) => /^(stock|scheme|fund|company|security) name$/.test(h)); // a full name says more than a symbol
+  let unread = 0;
+  for (const r of rows.slice(headerIdx + 1)) {
+    const name = String((nameAt >= 0 && r[nameAt]) || get(r, 'symbol') || '').replace(/\s+/g, ' ').trim(), units = Math.abs(num(get(r, 'qty'))), date = toIsoDate(get(r, 'date'));
+    const sideRaw = String(get(r, 'side') || '').toLowerCase().trim(), text = r.join(' ').toLowerCase();
+    if (!name || !(units > 0) || /cancel|reject|fail|pending/.test(text)) continue;
+    if (/\d(ce|pe)$|fut$/i.test(name.replace(/\s/g, '')) || /\b(f&o|futures|options)\b/.test(text)) continue; // not capital gains
+    const side = /^s$|sell|sale|redeem|redemption|switch.?out|withdraw|stp.?out|swp/.test(sideRaw) ? 'sell' : /^b$|buy|purchase|\bsip\b|invest|switch.?in|allot|lump|stp/.test(sideRaw) ? 'buy' : '';
+    let price = num(get(r, 'price')); const value = Math.abs(num(get(r, 'value')));
+    if (!(price > 0)) price = value / units;
+    if (!side || !date || !(price > 0)) { unread++; continue; }
+    const isin = String(get(r, 'isin') || '').trim().toUpperCase(), cls = classify(name, isin);
+    items.push({ date, side, units, price, name, isin, folio: String(get(r, 'folio') || '').trim(), kind: cls.type, assetClass: cls.assetClass });
+  }
+  if (unread) warnings.push(`${unread} row${unread > 1 ? 's' : ''} had no clear date, price or buy/sell, and will be left out.`);
+  if (!items.length) warnings.push('No buy or sell rows recognised. Check the column choices.');
+  return { source: 'orders', items, skipped: [], warnings, unread, funds: items.filter((i) => i.kind === 'mutual_fund').length > items.length / 2 };
+}
+
 // ---------- merge into state ----------
 
 /**
@@ -498,6 +522,11 @@ export function applyImport(state, plan, kind, newId) {
       const h = row.match;
       if (!h.importKey) h.importKey = it.importKey;
       else if (h.importKey !== it.importKey && !(h.altKeys || []).includes(it.importKey)) h.altKeys = [...(h.altKeys || []), it.importKey];
+      if (it.opening && (!h.opening || it.opening.date <= h.opening.date)) h.opening = it.opening;
+      // last year's statement adds its purchases, but must not put last year's units and value back
+      const known = h.unitsDate || (it.ledger ? (h.ledger || []).map((r) => r.date).sort().pop() : '') || '';
+      if (it.navDate && known && it.navDate < known) { h.ledger = mergeRows(h.ledger, it.ledger || []); updated++; continue; }
+      if (it.navDate) h.unitsDate = it.navDate;
       Object.assign(h, {
         units: it.units, price: it.price, value: it.units > 0 && it.price > 0 ? 0 : it.value,
         navDate: it.navDate || h.navDate, isin: it.isin || h.isin, schemeCode: it.schemeCode || h.schemeCode,
@@ -516,7 +545,7 @@ export function applyImport(state, plan, kind, newId) {
         value: it.units > 0 && it.price > 0 ? 0 : it.value, invested, schemeCode: it.schemeCode || '', isin: it.isin || '',
         navDate: it.navDate || '', importKey: it.importKey, startDate: it.startDate || '',
         txns: it.txns && it.txns.length ? it.txns : [], lastImported: new Date().toISOString().slice(0, 10),
-        costUnknown: it.invested == null,
+        costUnknown: it.invested == null, ...(it.navDate ? { unitsDate: it.navDate } : {}), ...(it.opening ? { opening: it.opening } : {}),
         ...(it.ledger?.length ? { folio: it.folio, ledger: [...it.ledger].sort((a, b) => (a.date < b.date ? 1 : -1)) } : {}),
       });
       added++;

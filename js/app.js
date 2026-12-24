@@ -12,6 +12,7 @@ import * as N from './navs.js';
 import * as An from './analytics.js';
 import * as R from './remind.js';
 import * as G from './guide.js';
+import * as Gn from './gains.js';
 import { icon } from './icons.js';
 import { parseFolio } from './folio.js';
 import { disguise } from './layout.js';
@@ -259,6 +260,7 @@ function todoButton(t) {
   const dismiss = /^(part|dup|fee|miss|up|high|gap|sip):/.test(t.id) ? `<button class="btn small ghost" data-action="audit-ok" data-id="${esc(t.id)}">${t.action === 'sip-from' ? 'No' : 'It\'s fine'}</button>` : '';
   if (t.action === 'set-pin') return `<span class="pair"><button class="btn small primary" data-action="set-pin">Set a PIN</button><button class="btn small ghost" data-action="audit-ok" data-id="gap:lock">Not now</button></span>`;
   if (t.action === 'backup') return `<span class="pair"><button class="btn small primary" data-action="export-json">Save</button><button class="btn small ghost" data-action="audit-ok" data-id="gap:backup:${t.month}">Not now</button></span>`;
+  if (t.action === 'gains') return `<span class="pair"><a class="btn small" href="#gains">See</a><button class="btn small ghost" data-action="audit-ok" data-id="${esc(t.id)}">Not now</button></span>`;
   if (t.action === 'see-txns') return `<span class="pair"><button class="btn small" data-action="see-txns" data-q="${esc(t.q || '')}" data-cat="${esc(t.cat || '')}" data-month="${t.month}">See</button>${dismiss}</span>`;
   if (t.action === 'sip-from') return `<span class="pair"><button class="btn small primary" data-action="sip-from" data-id="${esc(t.key)}">Yes</button>${dismiss}</span>`;
   if (dismiss) return `<span class="pair"><a class="btn small" href="#${t.action === 'add' ? 'add' : 'cards'}">${t.action === 'add' ? 'Add' : 'See'}</a>${dismiss}</span>`;
@@ -407,6 +409,7 @@ pages.holdings = () => {
   ${state.holdings.length ? `<div class="card hero monthly-hero"><div class="label">Total value</div><div class="big">${short(S.assets)}</div>
     <div class="hero-row"><div><small>You put in</small><b>${short(S.invested)}</b></div><div><small>Gains and interest</small><b class="${signCls(S.gain + S.bankInterest)}">${short(S.gain + S.bankInterest)}</b></div><div><small>${Number.isFinite(S.portfolioXirr) ? 'Yearly return' : 'In the bank'}</small><b>${Number.isFinite(S.portfolioXirr) ? pct(S.portfolioXirr) : short(S.byClass.cash)}</b></div></div></div>` : ''}
   ${earnedCard()}
+  ${state.holdings.some((h) => ['mutual_fund', 'stock', 'etf'].includes(h.type)) ? '<a class="btn block" href="#gains">Capital gains: what you can book tax-free</a>' : ''}
   ${groups.length ? groups.map(([label, hs]) => {
     const tot = hs.reduce((a, h) => a + holdingValue(h), 0), hc = hs.filter(hasCost), inv = hc.length, gain = hc.reduce((a, h) => a + holdingValue(h) - +h.invested, 0);
     return `<div class="card"><div class="row-between"><h2 style="margin:0">${esc(label)}</h2><div class="r"><b>${short(tot)}</b><div class="small ${signCls(gain)}">${inv ? `${gain >= 0 ? '+' : ''}${short(gain)}` : ''}</div></div></div>
@@ -541,7 +544,7 @@ const APP_SOURCES = [
   { id: 'sbilife', icon: '🛡️', name: 'SBI Life (Smart Care)', log: 'insurance:SBI Life', steps: ['Open <b>SBI Life Smart Care</b> → your policy → <b>Transaction cum unit statement</b> (for ULIPs) or <b>Premium paid certificate</b> → download the PDF.', 'Pick it here. Fund value, next due date and premiums are read.'] },
   { id: 'lic', icon: '🛡️', name: 'LIC (LIC Digital)', log: 'insurance:LIC', steps: ['Open <b>LIC Digital</b> → your policy → <b>Premium paid statement</b> or <b>Policy status</b> → download the PDF.', 'For a market-linked policy, pick the <b>Statement of Product Value</b> instead: it has the fund value, units, cover and everything you have paid.', 'Pick it here.'] },
   { id: 'sbimf', icon: '📈', name: 'SBI Mutual Fund (YONO)', log: 'sbimf', steps: ['Open <b>YONO</b> → <b>Investments</b> → <b>Mutual funds</b> → <b>Statement</b>, and download the folio statement PDF.', 'Pick it here. Units, value, cost and each purchase are read for every fund in the folio.'] },
-  { id: 'groww', icon: '📈', name: 'Groww stocks & mutual funds', log: 'groww', steps: ['Open <b>Groww</b> → profile → <b>Reports</b>.', 'Download the <b>Stocks holdings</b> and the <b>Mutual funds holdings</b> statements (.xlsx).', 'Pick each here. Holdings are updated, not added twice.'] },
+  { id: 'groww', icon: '📈', name: 'Groww stocks & mutual funds', log: 'groww', steps: ['Open <b>Groww</b> → profile → <b>Reports</b>.', 'Download the <b>Stocks holdings</b> and the <b>Mutual funds holdings</b> statements (.xlsx).', 'Pick each here. Holdings are updated, not added twice.', 'For <a href="#gains">capital gains</a>, also download the <b>Order history</b> from your first purchase. Once is enough, then again after you buy or sell.'] },
 ];
 
 let stmt = null; // {fileName, parsed, target}
@@ -635,8 +638,17 @@ function openStatement(fileName, parsed) {
   if (canAutoSave(parsed)) storeStatement(fileName, parsed, defaultTarget(parsed));
   else batch.review.push({ fileName, parsed });
 }
+function saveOrders(p) {
+  const n = Gn.addOrders(state, p.fresh, uid);
+  batch.saved.push(`${p.source || 'Orders'}: ${plural(n, 'order')} added. See Capital gains`);
+}
 function openHoldings(p) {
+  if (p.kind === 'trades' && p.rows) p.kind = 'orders'; // the Trading journal is a choice in the preview
   pending = p; recomputePending(); pending = null;
+  if (p.kind === 'orders' && p.parsed.items.length && !p.parsed.unread) {
+    if (!p.fresh.length) return batch.saved.push(`${p.source || 'Orders'}: nothing new, all ${plural(p.parsed.items.length, 'order')} were already here`);
+    if (Gn.orderGroups(state, p.fresh).every((g) => g.holding)) return saveOrders(p);
+  }
   const sure = !p.ask && p.kind === 'holdings' && p.plan.length && p.plan.every((r) => r.action === 'update' && r.item.units > 0 && r.item.price > 0) && new Set(p.plan.map((r) => r.match)).size === p.plan.length;
   if (!sure) return batch.review.push({ pending: p });
   I.applyImport(state, p.plan, p.kind, uid);
@@ -1091,7 +1103,7 @@ function savePaste() {
 pages.more = () => {
   const groups = [
     ['Everyday', [['sips', 'bell', 'Reminders', 'SIPs, card dues, premiums'], ['cards', 'credit-card', 'Credit cards', 'Best card to use, due dates'], ['update', 'pencil', 'Balances', 'FD, RD, PPF and loans'], ['setup', 'landmark', 'Accounts', 'Add or change what you have'], ['guide', 'compass', 'Guide', 'How everything works, with a tour']]],
-    ['Plan and learn', [['year', 'chart-pie', 'Year', 'April to March, tax-time figures'], ['planner', 'target', 'Goals', 'How much SIP each goal needs'], ['learn', 'book-open', 'Learn', 'A 5-minute lesson a day'], ['journal', 'notebook-pen', 'Notes', 'Ideas and monthly reviews'], ['trading', 'chart-candlestick', 'Trading', 'Trades, position size, rules']]],
+    ['Plan and learn', [['year', 'chart-pie', 'Year', 'April to March, tax-time figures'], ['gains', 'coins', 'Capital gains', 'Profit you can book tax-free'], ['planner', 'target', 'Goals', 'How much SIP each goal needs'], ['learn', 'book-open', 'Learn', 'A 5-minute lesson a day'], ['journal', 'notebook-pen', 'Notes', 'Ideas and monthly reviews'], ['trading', 'chart-candlestick', 'Trading', 'Trades, position size, rules']]],
     ['Your data', [['privacy', 'shield-check', 'Privacy and safety', 'Where your data is, who can see it'], ['family', 'umbrella', 'Family sheet', 'Accounts and nominees on one page'], ['settings', 'settings', 'Settings and backup', 'Profile, targets, export'], ['import', 'file-down', 'Import files', 'Broker reports and backups']]],
   ];
   return `<div class="page-head"><h1>More</h1></div>
@@ -1113,12 +1125,53 @@ pages.year = () => {
     <div class="hero-row"><div><small>Came in</small><b>${short(v.moneyIn)}</b></div><div><small>Invested</small><b>${short(v.invested)}</b></div><div><small>Not spent</small><b>${pct(kept, 0)}</b></div></div></div>
   ${v.empty.length ? `<div class="callout small">No statements for ${v.empty.map((m) => L.monthLabel(m).split(' ')[0]).join(', ')}, so the totals leave those months out.</div>` : ''}
   ${tax.length ? `<div class="card"><h2>Useful at tax time</h2><ul class="list">${tax.join('')}</ul><p class="small muted">From the statements you have added. What is taxed or deductible depends on your tax regime, so check with your Form 26AS, AIS or a tax adviser.</p></div>` : ''}
+  <a class="btn block" href="#gains">Capital gains and the tax-free limit</a>
   <div class="card"><h2>Month by month</h2><div class="scroll-x"><table class="year"><thead><tr><th>Month</th><th class="r">In</th><th class="r">Spent</th><th class="r">Invested</th></tr></thead><tbody>${v.byMonth.map((m) => `<tr><th>${L.monthLabel(m.month).split(' ')[0]}</th>${[m.moneyIn, m.spending, m.invested].map((x) => `<td class="r">${x ? short(x) : '–'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
   ${v.cats.length ? `<div class="card"><h2>Where it went</h2><ul class="bars">${v.cats.map(([k, x]) => `<li><span class="bar-head"><span>${esc(k)} <small class="muted">${pct((x / v.spending) * 100, 0)}</small></span><b>${money(x)}</b></span>${meter(x / top)}</li>`).join('')}</ul></div>` : ''}
   <div class="toolbar"><button class="btn" data-action="export-csv">Download transactions</button><button class="btn" data-action="print-page">Print or save as PDF</button></div>`;
 };
 
 /** What exists and where, for someone who has to find it without you. No passwords, no amounts unless asked. */
+const unitsText = (n) => (+n).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+pages.gains = () => {
+  const v = Gn.gainsView(state, todayIso()), n = v.now, used = v.limit - v.room;
+  const steps = `<ol class="small"><li>Open <b>Groww</b> → profile → <b>Reports</b> → <b>Order history</b> for mutual funds (and stocks, if you hold any).</li><li>Choose dates from your <b>first purchase</b> until today, and download the Excel file.</li><li>Tap <b>Pick file</b> here.</li></ol><p class="small muted">For SBI Mutual Fund, pick the YONO folio statement again with the longest period it offers. Names in the menus may differ a little.</p>`;
+  const pick = `<label class="btn primary">Pick file<input type="file" accept=".pdf,.csv,.xlsx,.xls,application/pdf,text/csv" data-importfile multiple hidden></label>`;
+  const row = (i) => {
+    const { h } = i, name = `<b>${esc(h.name)}</b>`;
+    if (i.kind === 'ask') return `<li><div class="grow">${name}<div class="muted small">Is this taxed as an equity fund? Funds with at least 65% in Indian shares are. The fund's page or factsheet says so.</div><span class="pair" style="margin-top:6px"><button class="btn small" data-action="tax-kind" data-id="${esc(h.id)}" data-kind="equity">Yes, equity</button><button class="btn small" data-action="tax-kind" data-id="${esc(h.id)}" data-kind="other">No</button></span></div></li>`;
+    if (i.kind === 'other') return `<li><div class="grow">${name}<div class="muted small">Taxed by other rules, so it does not use this limit.</div></div>${UNSURE_KIND(h)}</li>`;
+    if (i.status === 'none') return `<li><div class="grow">${name}<div class="muted small">Purchase dates missing. Add its order history.</div></div></li>`;
+    if (i.status === 'gap') return `<li><div class="grow">${name}<div class="small neg">Purchases don't add up</div><div class="muted small">You hold ${unitsText(h.units)} units, but the purchases on record leave ${unitsText(i.held)}. Add a file that starts from your first purchase and ends today.</div></div></li>`;
+    const parts = [i.next ? `${unitsText(i.next.units)} units pass 12 months after ${fmtDate(i.next.date)}` : '', i.unknown > 0.0005 ? `${unitsText(i.unknown)} older units have no purchase date: add an earlier statement or order history` : '', i.est ? 'cost of the oldest units is an average' : ''].filter(Boolean);
+    return `<li><div class="grow">${name}<div class="muted small">${parts.join(' · ') || 'All units held over 12 months'}</div>${UNSURE_KIND(h)}</div><div class="r small" style="text-align:right"><div>Over 12 months <b class="${signCls(i.long)}">${money(i.long)}</b></div><div>Under 12 <b class="${signCls(i.short)}">${money(i.short)}</b></div></div></li>`;
+  };
+  const sales = (y) => `<ul class="list">${y.list.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).map((s) => `<li><div class="grow"><b>${esc(s.name)}</b><div class="muted small">${unitsText(s.units)} units · sold ${fmtDate(s.date)} · ${s.before ? 'bought before the first statement' : `bought ${fmtDate(s.buyDate)}`}${s.kind === 'other' ? ' · other tax rules' : s.kind === 'ask' ? ' · tax type not chosen' : ''}</div></div><div style="text-align:right">${s.gain == null ? '<b>—</b>' : `<b class="${signCls(s.gain)}">${money(s.gain)}</b>`}<div class="muted small">${s.long == null ? '' : s.long ? 'long-term' : 'short-term'}</div></div></li>`).join('')}</ul>`;
+  const early = v.items.some((i) => i.lots?.some((l) => !l.before && l.date < '2018-02-01'));
+  const waiting = v.items.filter((i) => i.kind === 'equity' && i.status === 'ok').length;
+  return `<div class="page-head"><h1>Capital gains</h1></div>
+  <div class="card hero"><div class="label">Tax-free profit left in ${v.label}</div><div class="big">${money(v.room)}</div>${meter(Math.min(1, Math.max(0, used / v.limit)))}
+    <div class="hero-row"><div><small>Yearly limit</small><b>${money(v.limit)}</b></div><div><small>Used</small><b>${money(Math.max(0, used))}</b></div><div><small>Resets after</small><b>${fmtDate(v.until)}</b></div></div></div>
+  ${v.rulesOld ? '<div class="callout warn small">These tax rates were checked for 2026-27. Confirm this year\'s rates before you act.</div>' : ''}
+  ${!v.has ? `<div class="card"><h2>Add your purchase history</h2><p class="small">To work out gains, the app needs the date and price of every purchase. A holdings file has only the totals.</p>${steps}${pick}</div>` : ''}
+  ${v.has ? `<div class="card"><h2>You could book now</h2>${v.plan.length ? `<p class="small">About <b>${money(v.booked)}</b> of profit, with no capital gains tax, by selling:</p>
+    <ul class="list">${v.plan.map((p) => `<li><div class="grow"><b>${esc(p.h.name)}</b><div class="muted small">${unitsText(p.units)} units, about ${money(p.value)}${p.est ? ' · estimate' : ''}</div></div><div style="text-align:right"><b class="pos">${money(p.gain)}</b><div class="muted small">profit</div></div></li>`).join('')}</ul>
+    <p class="small">To stay invested, buy the same amount back afterwards. Your purchase price becomes today's, so there is less profit to tax later.</p>
+    <details class="small"><summary>Check before you sell</summary><ul><li>It mostly helps if your profits will one day pass the limit in a single year.</li><li><b>Exit load:</b> some funds charge about 1% on units sold early. Look at the fund's page.</li><li>The price can move between selling and buying back, and the money takes a few days to arrive.</li><li>New units start a fresh 12 months. ELSS units are locked again for 3 years.</li><li>If you have a separate folio for the fund, sell from the one shown here. The oldest units in a folio always go first.</li></ul></details>`
+    : `<p class="small muted">${v.room < 1 ? 'This year\'s limit is used up.' : waiting ? 'None of your units held over 12 months are in profit, unlocked and first in line to be sold.' : 'Nothing can be worked out yet. See your funds below.'}</p>`}</div>` : ''}
+  ${v.items.length ? `<div class="card"><h2>Profit you haven't booked</h2><ul class="list">${v.items.map(row).join('')}</ul></div>` : ''}
+  <div class="card"><h2>Booked in ${v.label}</h2><ul class="list"><li><div class="grow">Long-term<div class="muted small">held over 12 months, 12.5% above the limit</div></div><b class="${signCls(n.long)}">${money(n.long)}</b></li><li><div class="grow">Short-term<div class="muted small">12 months or less, 20%</div></div><b class="${signCls(n.short)}">${money(n.short)}</b></li><li><div class="grow">Estimated tax<div class="muted small">before the 4% cess</div></div><b>${money(v.tax)}</b></li></ul>
+    ${v.other ? `<p class="small muted">Includes ${money(v.other)} you entered yourself.</p>` : ''}${n.unclear ? `<p class="small muted">${plural(n.unclear, 'sale')} left out: the cost, date or tax type is not known.</p>` : ''}
+    ${n.list.length ? `<details><summary class="small">See ${plural(n.list.length, 'sale')}</summary>${sales(n)}</details>` : ''}
+    <button class="btn small" style="margin-top:10px" data-action="other-gains">Sold something the app can't see?</button></div>
+  ${v.past.length ? `<div class="card"><h2>Earlier years</h2>${v.past.map((y) => `<details><summary>${y.label} <span class="muted small">long-term ${money(y.long)}, short-term ${money(y.short)}</span></summary>${sales(y)}</details>`).join('')}</div>` : ''}
+  ${v.strangers.length ? `<div class="callout small"><b>Not matched:</b><ul>${v.strangers.map((x) => `<li>${esc(x.name)}: ${x.why}.</li>`).join('')}</ul></div>` : ''}
+  ${v.has ? `<div class="card"><h2>Add more history</h2>${steps}${pick}${state.orders.length ? ` <button class="btn" data-action="clear-orders">Remove order history</button>` : ''}</div>` : ''}
+  <p class="small muted">An estimate for a resident individual, not tax advice. One limit covers all your shares and equity funds together. Short-term losses are taken off long-term profit; losses carried from earlier years are not included.${early ? ' Units bought before 1 February 2018 have a special price rule, so their taxable profit may be lower than shown.' : ''} Your broker's capital gains report is the figure to use in your tax return.</p>`;
+};
+/** A way back when the tax type was chosen by hand. */
+const UNSURE_KIND = (h) => (state.settings.taxKinds?.[h.id] ? `<button class="btn small ghost" data-action="tax-kind" data-id="${esc(h.id)}" data-kind="">Change tax type</button>` : '');
+
 pages.family = () => {
   const f = state.family || {}, show = state._famValues, own = state.holdings, missing = own.filter((h) => !h.nominee).length;
   const idOf = (h) => (h.policyNo ? `Policy ${esc(h.policyNo)}` : h.last4 ? `Account ending ${esc(h.last4)}` : h.pran ? `PRAN ending ${esc(h.pran.slice(-4))}` : h.memberId ? `Member ID ending ${esc(h.memberId.slice(-4))}` : '');
@@ -1628,6 +1681,12 @@ const guessSource = (fileName) => (SOURCE_HINTS.find(([re]) => re.test(fileName)
 
 function recomputePending() {
   const p = pending;
+  if (p.kind === 'orders') {
+    p.parsed = I.ordersFromTable(p.rows, p.headerIdx, p.mapping);
+    p.fresh = Gn.newOrders(state, p.parsed.items);
+    p.plan = p.fresh.map((item) => ({ item, action: 'new', selected: true }));
+    return;
+  }
   if (p.rows) {
     p.parsed = p.kind === 'trades'
       ? I.tradesFromTable(p.rows, p.headerIdx, p.mapping)
@@ -1810,11 +1869,11 @@ function previewHtml() {
   if (!pending) return '';
   const p = pending;
   const header = p.rows ? p.rows[p.headerIdx] || [] : [];
-  const spec = p.kind === 'trades' ? I.TRADE_COLUMNS : I.HOLDING_COLUMNS;
+  const spec = p.kind === 'holdings' ? I.HOLDING_COLUMNS : I.TRADE_COLUMNS;
   const LABELS = { name: 'Name', isin: 'ISIN', qty: 'Quantity / units', avgPrice: 'Average buy price', invested: 'Invested / buy value', price: 'Current price / NAV', value: 'Current value', category: 'Category', folio: 'Folio', symbol: 'Symbol', date: 'Date', side: 'Buy / sell', charges: 'Charges', orderId: 'Order id' };
   const mapping = p.rows ? `<details ${p.parsed.items.length ? '' : 'open'}><summary class="small"><b>Columns</b> (auto-detected; adjust if something looks wrong)</summary>
     <div class="form-grid" style="margin-top:8px">
-      <label class="field"><span>File contains</span><select data-importkind><option value="holdings" ${p.kind === 'holdings' ? 'selected' : ''}>Holdings</option><option value="trades" ${p.kind === 'trades' ? 'selected' : ''}>Trades / order history</option></select></label>
+      <label class="field"><span>File contains</span><select data-importkind><option value="holdings" ${p.kind === 'holdings' ? 'selected' : ''}>Holdings</option><option value="orders" ${p.kind === 'orders' ? 'selected' : ''}>Order history (for capital gains)</option><option value="trades" ${p.kind === 'trades' ? 'selected' : ''}>Trades (for the Trading journal)</option></select></label>
       <label class="field"><span>Header row (1 = first non-empty row)</span><input type="number" min="1" data-headerrow value="${p.headerIdx + 1}"></label>
       <label class="field"><span>Source / broker</span><input data-importsource value="${esc(p.source)}"></label>
       ${Object.keys(spec).map((f) => `<label class="field"><span>${esc(LABELS[f] || f)}</span><select data-map="${f}"><option value="-1">— none —</option>${header.map((h, i) => `<option value="${i}" ${p.mapping[f] === i ? 'selected' : ''}>${esc(String(h).slice(0, 40) || `Column ${i + 1}`)}</option>`).join('')}</select></label>`).join('')}
@@ -1832,6 +1891,14 @@ function previewHtml() {
         <div class="small" style="margin-top:4px">${(+it.units || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })} units${+it.price ? ` × ${money(it.price, 2)}` : ''} = <b>${money(val)}</b> · invested ${it.invested == null ? '<span class="muted">unknown</span>' : money(it.invested)}</div>
         <select data-pickcls="${i}" aria-label="Asset class" style="width:auto;margin-top:6px">${Object.entries(ASSET_CLASSES).map(([k, l]) => `<option value="${k}" ${k === it.assetClass ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div></li>`;
   }).join('');
+  if (p.kind === 'orders') {
+    const gs = Gn.orderGroups(state, p.fresh), had = p.parsed.items.length - p.fresh.length;
+    return `<div class="card" id="import-preview"><h2>Preview: ${esc(p.fileName)}</h2><div class="muted small">${plural(p.fresh.length, 'new order')}${had ? `, ${had} already here` : ''}</div>
+      ${p.parsed.warnings.length ? `<div class="banner small">${p.parsed.warnings.map(esc).join('<br>')}</div>` : ''}
+      <ul class="list">${gs.map((g) => { const b = g.rows.filter((r) => r.side === 'buy'), s = g.rows.filter((r) => r.side === 'sell'); return `<li><div class="grow"><b>${esc(g.name)}</b><div class="muted small">${plural(b.length, 'purchase')}${s.length ? `, ${plural(s.length, 'sale')}` : ''} · from ${fmtDate(g.rows.map((r) => r.date).sort()[0])}${g.holding ? '' : ' · not in your investments now'}</div></div></li>`; }).join('')}</ul>
+      ${mapping}<div class="toolbar" style="margin-top:12px"><button class="btn primary" data-action="import-apply" ${p.fresh.length ? '' : 'disabled'}>Save</button><button class="btn" data-action="import-cancel">Cancel</button></div>
+      <p class="small muted">Used only to work out capital gains. Your units and values are not changed.</p></div>`;
+  }
   const sel = p.plan.filter((r) => r.selected && r.action !== 'skip').length;
   return `<div class="card" id="import-preview"><div class="page-head" style="margin:0 0 8px"><div><h2 style="margin:0">Preview: ${esc(p.fileName)}</h2><div class="muted small">${esc(p.source)}${p.parsed.period ? ` · ${esc(p.parsed.period)}` : ''} · ${p.parsed.items.length} ${p.kind === 'trades' ? 'trades' : 'holdings'} found</div></div>
     <div class="toolbar"><button class="btn" data-action="import-cancel">Cancel</button><button class="btn primary" data-action="import-apply" ${sel ? '' : 'disabled'}>Import ${sel} selected</button></div></div>
@@ -1858,7 +1925,7 @@ pages.import = () => {
   ${source('🧾', 'Bank, card, EPF, NPS, insurance', 'Statements from YONO, Canara ai1, SBI Card, EPFO, NPS, SBI Life, LIC', ['Download the statement in the app (<a href="#add">steps for each app</a>).', 'Pick it here. The kind of statement is recognised by itself and each month is kept separately.'], 'Pick file')}
   ${source('📈', 'Mutual funds', `Groww mutual-fund holdings (.xlsx) or a CAS PDF · ${ago(ages.mf)}`, IMPORT_HELP['import-cas'].steps, 'Pick file')}
   ${source('📊', 'Stocks & ETFs', `Groww / broker holdings report · ${ago(ages.broker)}`, IMPORT_HELP['import-broker'].steps, 'Pick file')}
-  ${source('📉', 'Trades', 'Groww order history or a tradebook, for the Trading journal', ['Groww app → profile → <b>Reports</b> → <b>Order history</b> (Excel).', 'Pick it here. Buys and sells are paired into trades.'], 'Pick file')}
+  ${source('📉', 'Order history', 'Groww order history or a tradebook, for capital gains', ['Groww app → profile → <b>Reports</b> → <b>Order history</b> (Excel), from your first purchase until today.', 'Pick it here. For the Trading journal instead, open <b>Columns</b> in the preview and change "File contains".'], 'Pick file')}
   <div class="card" data-dropzone style="border-style:dashed;text-align:center"><b>On a computer?</b><div class="small muted">Drop any of these files here, or a Wealth OS backup.</div></div>
   <p class="small muted">PPF, FDs, RDs and loans have no statement to read: add them once in <a href="#setup">Guided setup</a> and type their balance in the <a href="#update">Balances</a>.</p>`;
 };
@@ -2180,7 +2247,15 @@ const actions = {
   'layout-copy': () => copyFrom('#layout-text'),
   'stmt-copy': () => copyFrom('#stmt-sample'),
   'month-step': (el) => { const ms = L.ledgerMonths(state, todayIso()); state._month = ms[Math.max(0, Math.min(ms.length - 1, ms.indexOf(shownMonth()) + +el.dataset.dir))]; state._cat = ''; state._allTxns = false; render(); },
+  'tax-kind': (el) => { const k = { ...state.settings.taxKinds }; if (el.dataset.kind) k[el.dataset.id] = el.dataset.kind; else delete k[el.dataset.id]; state.settings.taxKinds = k; persist(); render(); },
+  'other-gains': async () => {
+    const fy = An.fyStart(todayIso()), v = await openForm('Profit booked elsewhere', [{ key: 'gain', label: `Long-term profit on shares and equity funds in ${An.fyLabel(fy)}`, type: 'number', hint: 'Only sales the app does not already show. Use a minus sign for a loss.' }], { gain: state.settings.otherGains?.[fy] || '' });
+    if (!v) return;
+    state.settings.otherGains = { ...state.settings.otherGains, [fy]: +v.gain || 0 }; persist(); render();
+  },
+  'clear-orders': () => { if (!confirm(`Remove all ${plural(state.orders.length, 'order')} from the app? Your holdings stay as they are.`)) return; state.orders = []; persist(); render(); },
   'import-apply': () => {
+    if (pending.kind === 'orders') { const p = pending; pending = null; saveOrders(p); pump(); return; }
     const r = I.applyImport(state, pending.plan, pending.kind, uid);
     const what = pending.kind === 'trades' ? 'trades' : 'holdings';
     const src = pending.source || 'Import';
@@ -2251,7 +2326,7 @@ document.addEventListener('change', (e) => {
   }
   else if (t.matches('[data-layoutfile]')) { const fs = [...t.files]; t.value = ''; if (fs.length) showLayout(fs); }
   else if (t.matches('[data-importfile]')) { const fs = [...t.files]; t.value = ''; if (fs.length) intake(fs); }
-  else if (t.matches('[data-importkind]') && pending) { pending.kind = t.value; const spec = t.value === 'trades' ? I.TRADE_COLUMNS : I.HOLDING_COLUMNS; pending.headerIdx = I.findHeaderRow(pending.rows, spec); pending.mapping = I.detectColumns(pending.rows[pending.headerIdx].map(String), spec); recomputePending(); render(); }
+  else if (t.matches('[data-importkind]') && pending) { pending.kind = t.value; const spec = t.value === 'holdings' ? I.HOLDING_COLUMNS : I.TRADE_COLUMNS; pending.headerIdx = I.findHeaderRow(pending.rows, spec); pending.mapping = I.detectColumns(pending.rows[pending.headerIdx].map(String), spec); recomputePending(); render(); }
   else if (t.matches('[data-headerrow]') && pending) { pending.headerIdx = Math.max(0, Math.min(pending.rows.length - 1, +t.value - 1)); pending.mapping = I.detectColumns(pending.rows[pending.headerIdx].map(String), pending.kind === 'trades' ? I.TRADE_COLUMNS : I.HOLDING_COLUMNS); recomputePending(); render(); }
   else if (t.matches('[data-importsource]') && pending) { pending.source = t.value; recomputePending(); render(); }
   else if (t.dataset.map !== undefined && pending) { pending.mapping[t.dataset.map] = +t.value; recomputePending(); render(); }
