@@ -1,6 +1,7 @@
-// State, persistence (localStorage), backup import/export and calendar (.ics) export.
+// State, persistence (localStorage), backup import/export.
 import { isoDate } from './finance.js';
 import { readState, writeState } from './vault.js';
+import { refreshCategories } from './money.js';
 
 export const ASSET_CLASSES = {
   equity: 'Equity',
@@ -57,6 +58,7 @@ export function emptyState() {
     sips: [],
     goals: [],
     cards: [],
+    reminders: [], // your own: [{id, name, amount, date, every: months, 0 = once}]
     trades: [],
     journal: [],
     learning: { completed: [], lastDate: null, streak: 0, quiz: {} },
@@ -91,10 +93,15 @@ export function migrate(s) {
   out.setup = { ...base.setup, ...(s.setup || {}) };
   for (const k of ['catRules', 'budgets']) if (!out[k] || typeof out[k] !== 'object') out[k] = {};
   out.ledger = s.ledger && typeof s.ledger.months === 'object' ? s.ledger : { months: {} };
-  for (const k of ['holdings', 'liabilities', 'sips', 'goals', 'cards', 'trades', 'journal', 'history', 'txns']) {
+  for (const k of ['holdings', 'liabilities', 'sips', 'goals', 'cards', 'trades', 'journal', 'history', 'txns', 'reminders']) {
     if (!Array.isArray(out[k])) out[k] = [];
   }
-  out.holdings.forEach((h) => { if (!Array.isArray(h.txns)) h.txns = []; });
+  out.holdings.forEach((h) => {
+    if (!Array.isArray(h.txns)) h.txns = [];
+    // editing a holding used to log everything ever paid as if it was paid that day
+    if (h.txns.length === 1 && !h.startDate && !h.importKey && h.txns[0].date === h.updatedAt && Math.abs(h.txns[0].amount - h.invested) < 0.01) h.txns = [];
+  });
+  refreshCategories(out);
   return out;
 }
 
@@ -119,78 +126,6 @@ export function download(blob, filename) {
   document.body.appendChild(a);
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-}
-
-// ---------- Calendar export ----------
-
-const icsEscape = (s) => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
-const icsDate = (d) => isoDate(d).replace(/-/g, '');
-
-/** Monthly rule that falls back to the month's last day when `day` does not exist (e.g. 31st in April). */
-function monthlyRule(day) {
-  if (day <= 28) return `RRULE:FREQ=MONTHLY;BYMONTHDAY=${day}`;
-  const days = [];
-  for (let d = 28; d <= day; d++) days.push(d);
-  return `RRULE:FREQ=MONTHLY;BYMONTHDAY=${days.join(',')};BYSETPOS=-1`;
-}
-
-function event({ id, title, description, start, day, alarmDays = 1 }) {
-  const end = new Date(start.getTime() + 86400000);
-  return [
-    'BEGIN:VEVENT',
-    `UID:${id}@wealth-os`,
-    `DTSTAMP:${icsDate(new Date())}T000000Z`,
-    `DTSTART;VALUE=DATE:${icsDate(start)}`,
-    `DTEND;VALUE=DATE:${icsDate(end)}`,
-    monthlyRule(day),
-    `SUMMARY:${icsEscape(title)}`,
-    `DESCRIPTION:${icsEscape(description)}`,
-    'BEGIN:VALARM',
-    'ACTION:DISPLAY',
-    `DESCRIPTION:${icsEscape(title)}`,
-    `TRIGGER:-P${alarmDays}D`,
-    'END:VALARM',
-    'END:VEVENT',
-  ].join('\r\n');
-}
-
-/** Builds one .ics with recurring SIP dates and card due dates; import into Google/Apple/Outlook calendar. */
-export function buildIcs(state) {
-  const today = new Date();
-  const events = [];
-  for (const s of state.sips.filter((x) => x.active !== false)) {
-    const start = new Date(today.getFullYear(), today.getMonth(), Math.min(s.day, 28));
-    events.push(event({
-      id: `sip-${s.id}`,
-      title: `SIP: ${s.name} (${state.profile.currency} ${s.amount})`,
-      description: `Keep ${s.amount} in the bank account before the debit. Mark it paid in Wealth OS.`,
-      start,
-      day: s.day,
-      alarmDays: 2,
-    }));
-  }
-  for (const c of state.cards) {
-    if (!c.dueDay) continue;
-    const start = new Date(today.getFullYear(), today.getMonth(), Math.min(c.dueDay, 28));
-    events.push(event({
-      id: `card-${c.id}`,
-      title: `Pay ${c.name} credit card bill (in full)`,
-      description: 'Pay the TOTAL amount due, not the minimum due, to avoid 36-45% p.a. interest.',
-      start,
-      day: c.dueDay,
-      alarmDays: 3,
-    }));
-  }
-  if (state.txns?.some((t) => t.src === 'stmt')) events.push(event({
-    id: 'statements',
-    title: "Add last month's statements to Wealth OS",
-    description: 'Share the bank and card PDFs to Wealth OS, or pick them all together under Add.',
-    start: new Date(today.getFullYear(), today.getMonth(), 3), day: 3, alarmDays: 0,
-  }));
-  return new Blob(
-    ['BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Wealth OS//EN\r\nCALSCALE:GREGORIAN\r\n' + events.join('\r\n') + '\r\nEND:VCALENDAR\r\n'],
-    { type: 'text/calendar' },
-  );
 }
 
 // ---------- Demo data ----------

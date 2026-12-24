@@ -6,9 +6,9 @@ import { categorize, NOT_SPENDING, rowsFromTexts, amountOf } from './statements.
 const days = (a, b) => Math.abs(new Date(a) - new Date(b)) / 86400000;
 const near = (a, b) => Math.abs(a - b) < 0.011;
 
-export const SPEND_CATS = ['Food & dining', 'Groceries', 'Shopping', 'Bills & recharges', 'Travel & fuel', 'Rent & housing', 'Health', 'Entertainment', 'Insurance', 'EMI & loans', 'Cash withdrawals', 'Transfers & UPI', 'Other'];
+export const SPEND_CATS = ['Food & dining', 'Groceries', 'Shopping', 'Bills & recharges', 'Travel & fuel', 'Rent & housing', 'Health', 'Education', 'Entertainment', 'Family & friends', 'Insurance', 'EMI & loans', 'Bank charges', 'Cash withdrawals', 'Transfers & UPI', 'Other'];
 export const MOVE_CATS = ['Investments', 'Card payments', 'Own transfer'];
-export const IN_CATS = ['Income', 'Refunds', 'Transfers & UPI', 'Money in (other)', 'Own transfer', 'Card payments'];
+export const IN_CATS = ['Income', 'Interest', 'Refunds', 'Transfers & UPI', 'Money in (other)', 'Own transfer', 'Card payments'];
 
 const NOISE = new Set(('by to transfer trf upi dr cr neft imps rtgs ach debit credit ref refno no inb bill billpay pay payment paid purchase pos ecom from for the at of via '
   + 'sbin hdfc icic utib cnrb punb ubin kkbk yesb idib barb ybl okaxis oksbi okhdfcbank okicici paytm axl ibl apl india pvt ltd private limited mandate autopay').split(' '));
@@ -32,7 +32,7 @@ export function setCategory(state, id, cat, all) {
   const k = ruleKey(t.desc);
   if (all) (state.catRules ||= {})[(t.amount > 0 ? '+' : '') + k] = cat;
   let n = 0;
-  for (const x of state.txns) if (x === t || (all && ruleKey(x.desc) === k && x.amount > 0 === t.amount > 0)) { x.cat = cat; n++; }
+  for (const x of state.txns) if (x === t || (all && ruleKey(x.desc) === k && x.amount > 0 === t.amount > 0)) { x.cat = cat; x.sorted = true; n++; }
   return n;
 }
 
@@ -54,7 +54,7 @@ export function addStatementTxns(state, acct, txns, uid) {
     const row = { id: uid(), date: t.date, desc: t.desc, amount: t.amount, acct, src: 'stmt',
       cat: t.amount > 0 && t.cat && acct.startsWith('c:') ? t.cat : guessCategory(state, t.desc, t.amount) };
     let i = old.findIndex((o) => o.date === t.date && near(o.amount, t.amount) && o.desc === t.desc);
-    if (i >= 0) { const [o] = old.splice(i, 1); return { ...row, id: o.id, cat: o.cat, ...(o.note ? { note: o.note } : {}) }; }
+    if (i >= 0) { const [o] = old.splice(i, 1); return { ...row, id: o.id, cat: o.cat, ...(o.sorted ? { sorted: true } : {}), ...(o.note ? { note: o.note } : {}) }; }
     i = loose.findIndex((o) => near(o.amount, t.amount) && days(o.date, t.date) <= 3);
     if (i >= 0) { const [o] = loose.splice(i, 1); gone.add(o); return { ...row, cat: o.cat, note: o.note || (o.src === 'hand' ? o.desc : '') }; }
     return row;
@@ -96,15 +96,21 @@ export function addLoose(state, items, uid) {
   return added;
 }
 
-/** What transactions say about one month. Cash you log is taken out of 'Cash withdrawals' so it is not counted twice. */
-export function monthFlows(state, m) {
-  const spendCats = {}, incomeCats = {};
+/** Which spending a refund cancels: the shop's own category, when its name gives one away. */
+export const refundOf = (t) => { const c = categorize(String(t.desc).replace(/refund|cashback|reversal|reversed/gi, ' '), false); return NOT_SPENDING.has(c) || ['Transfers & UPI', 'Other', 'Bank charges'].includes(c) ? '' : c; };
+
+/**
+ * Money in, spending by category and investments in a list of transactions. A refund lowers what you spent there instead
+ * of counting as income. Cash you log is taken out of 'Cash withdrawals' so it is not counted twice.
+ */
+export function flowsFrom(list) {
+  const spendCats = {}, incomeCats = {}, refunds = [];
   let moneyIn = 0, invested = 0, cash = 0;
-  for (const t of state.txns || []) {
-    if (!t.date.startsWith(m)) continue;
+  const income = (cat, x) => { if (x > 0) { incomeCats[cat] = (incomeCats[cat] || 0) + x; moneyIn += x; } };
+  for (const t of list) {
     if (t.amount > 0) {
       if (NOT_SPENDING.has(t.cat)) continue;
-      incomeCats[t.cat] = (incomeCats[t.cat] || 0) + t.amount; moneyIn += t.amount;
+      if (t.cat === 'Refunds') refunds.push(t); else income(t.cat, t.amount);
     } else {
       if (t.cat === 'Investments') invested -= t.amount;
       if (NOT_SPENDING.has(t.cat)) continue;
@@ -113,13 +119,31 @@ export function monthFlows(state, m) {
     }
   }
   if (spendCats['Cash withdrawals']) spendCats['Cash withdrawals'] = Math.max(0, spendCats['Cash withdrawals'] - cash);
+  for (const t of refunds) { const c = refundOf(t), off = Math.min(t.amount, spendCats[c] || 0); if (off) spendCats[c] -= off; income('Refunds', t.amount - off); }
   return { spendCats, incomeCats, moneyIn, invested };
+}
+export const monthFlows = (state, m) => flowsFrom((state.txns || []).filter((t) => t.date.startsWith(m)));
+
+/** Once per phone: re-sort transactions saved under rules that have since been corrected. Your own choices stay. */
+export function refreshCategories(state) {
+  if (state.settings.catRulesV === 2) return 0;
+  state.settings.catRulesV = 2;
+  let n = 0;
+  for (const t of state.txns) {
+    if (t.src === 'hand' || t.sorted || state.catRules?.[(t.amount > 0 ? '+' : '') + ruleKey(t.desc)]) continue;
+    const now = categorize(t.desc, t.amount > 0), was = t.cat;
+    const wrong = t.amount > 0 ? ['Income', 'Money in (other)'].includes(was) && ['Interest', 'Refunds'].includes(now)
+      : (was === 'Investments' && /pran|recurring|sip|nps|coin/i.test(t.desc)) || (was === 'Bills & recharges' && /ajio|jio\s*mart|gas/i.test(t.desc)) || (was === 'Insurance' && now === 'Entertainment') || (was === 'Travel & fuel' && /ola\b/i.test(t.desc)) || (['Other', 'Transfers & UPI'].includes(was) && !['Other', 'Transfers & UPI'].includes(now));
+    if (wrong && now !== was) { t.cat = now; n++; }
+  }
+  return n;
 }
 
 /** Has the card's last bill been paid? Looks at credits on the card, else at card payments leaving the bank. */
 export function billStatus(state, c) {
   const b = c.lastBill;
   if (!b || !(b.bill > 0) || !b.date) return null;
+  if (b.settled) return { state: 'paid', paid: b.bill, date: b.settled }; // ticked by you, or found paid earlier
   const until = b.dueDate ? new Date(new Date(b.dueDate).getTime() + 10 * 86400000).toISOString().slice(0, 10) : '9999';
   const pays = (state.txns || []).filter((t) => t.cat === 'Card payments' && t.date > b.date && t.date <= until);
   const onCard = pays.filter((t) => t.acct === `c:${c.id}` && t.amount > 0);

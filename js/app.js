@@ -9,6 +9,8 @@ import * as St from './statements.js';
 import * as M from './money.js';
 import * as A from './audit.js';
 import * as N from './navs.js';
+import * as An from './analytics.js';
+import * as R from './remind.js';
 import { icon } from './icons.js';
 import { parseFolio } from './folio.js';
 import { disguise } from './layout.js';
@@ -60,6 +62,7 @@ function persist() {
   A.learn(state, todayIso());
   snapshotHistory();
   if (state.holdings.length || state.cards.length || state.liabilities.length) L.snapshotMonth(state, todayIso());
+  if (state.settings.notifications) R.publish(state, true).catch(() => {});
   Store.save(Object.fromEntries(Object.entries(state).filter(([k]) => !k.startsWith('_'))));
 }
 function snapshotHistory() {
@@ -229,12 +232,14 @@ function insightList(items, limit = 99) {
 function upcomingButton(u) {
   if (u.kind.startsWith('sip')) return `<button class="btn small" data-action="sip-paid" data-id="${u.ref.id}">Mark paid</button>`;
   if (u.kind === 'card') return `<button class="btn small" data-action="card-paid" data-id="${u.ref.id}">Paid in full</button>`;
+  if (u.kind === 'emi') return `<button class="btn small" data-action="emi-paid" data-id="${u.ref.id}">Paid</button>`;
+  if (u.kind === 'custom') return `<span class="pair"><button class="btn small" data-action="rem-done" data-id="${u.ref.id}">Done</button><button class="btn small ghost" data-action="rem-edit" data-id="${u.ref.id}">Edit</button></span>`;
   if (u.kind === 'premium') return `<button class="btn small" data-action="premium-paid" data-id="${u.ref.id}">Premium paid</button>`;
   return `<a class="btn small" href="#holdings">View</a>`;
 }
 function upcomingList(items) {
-  if (!items.length) return '<div class="muted">No SIP debits or card bills in the next few days.</div>';
-  return `<ul class="list">${items.map((u) => `<li><div class="grow"><b>${esc(u.title)}</b><div class="muted small">${fmtDate(F.isoDate(u.date))} · ${inDaysWords(u.inDays)} · ${money(u.amount)}</div></div>
+  if (!items.length) return '<div class="muted">Nothing due in the next 30 days.</div>';
+  return `<ul class="list">${items.map((u) => `<li><div class="grow"><b>${esc(u.title)}</b><div class="muted small">${fmtDate(F.isoDate(u.date))} · ${inDaysWords(u.inDays)}${u.amount ? ` · ${money(u.amount)}` : ''}</div></div>
     ${upcomingButton(u)}</li>`).join('')}</ul>`;
 }
 
@@ -244,12 +249,12 @@ const pages = {};
 const greet = () => { const h = today().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 const EMOJI = { '🏠': 'house', '🏢': 'building-2', '🏦': 'landmark', '💰': 'wallet', '💳': 'credit-card', '📈': 'chart-pie', '📊': 'trending-up', '🔁': 'repeat', '🔒': 'lock', '🛡️': 'umbrella', '🧓': 'piggy-bank', '🪙': 'coins', '🧾': 'receipt', '📄': 'file-text' };
 const chip = (n, cls = '') => `<span class="chip ${cls}">${icon(EMOJI[n] || n)}</span>`;
-const CAT_ICON = { 'Food & dining': 'utensils', Groceries: 'shopping-basket', Shopping: 'shopping-bag', 'Bills & recharges': 'receipt', 'Travel & fuel': 'fuel', 'Rent & housing': 'house', Health: 'heart-pulse', Entertainment: 'clapperboard', Insurance: 'umbrella', 'EMI & loans': 'landmark', 'Cash withdrawals': 'banknote', 'Transfers & UPI': 'arrow-left-right', Investments: 'trending-up', 'Card payments': 'credit-card', 'Own transfer': 'repeat', Income: 'wallet', Refunds: 'undo-2', 'Money in (other)': 'arrow-down-left' };
+const CAT_ICON = { 'Food & dining': 'utensils', Groceries: 'shopping-basket', Education: 'book-open', 'Family & friends': 'heart-pulse', 'Bank charges': 'landmark', Interest: 'piggy-bank', Shopping: 'shopping-bag', 'Bills & recharges': 'receipt', 'Travel & fuel': 'fuel', 'Rent & housing': 'house', Health: 'heart-pulse', Entertainment: 'clapperboard', Insurance: 'umbrella', 'EMI & loans': 'landmark', 'Cash withdrawals': 'banknote', 'Transfers & UPI': 'arrow-left-right', Investments: 'trending-up', 'Card payments': 'credit-card', 'Own transfer': 'repeat', Income: 'wallet', Refunds: 'undo-2', 'Money in (other)': 'arrow-down-left' };
 const infoTip = (text) => `<button type="button" class="info" data-tip="${esc(text)}" aria-label="${esc(text)}">i</button>`;
 const LEVEL_WORD = { critical: 'Urgent', serious: 'Important', warning: 'Soon', info: 'To do', good: 'Done' };
 
 function todoButton(t) {
-  if (['sip-paid', 'card-paid', 'premium-paid'].includes(t.action)) return `<button class="btn small primary" data-action="${t.action}" data-id="${t.ref}">${t.label}</button>`;
+  if (['sip-paid', 'card-paid', 'premium-paid', 'emi-paid', 'rem-done'].includes(t.action)) return `<button class="btn small primary" data-action="${t.action}" data-id="${t.ref}">${t.label}</button>`;
   const dismiss = /^(part|dup|fee|miss|up|high|gap|sip):/.test(t.id) ? `<button class="btn small ghost" data-action="audit-ok" data-id="${esc(t.id)}">${t.action === 'sip-from' ? 'No' : 'It\'s fine'}</button>` : '';
   if (t.action === 'set-pin') return `<span class="pair"><button class="btn small primary" data-action="set-pin">Set a PIN</button><button class="btn small ghost" data-action="audit-ok" data-id="gap:lock">Not now</button></span>`;
   if (t.action === 'see-txns') return `<span class="pair"><button class="btn small" data-action="see-txns" data-q="${esc(t.q || '')}" data-cat="${esc(t.cat || '')}" data-month="${t.month}">See</button>${dismiss}</span>`;
@@ -298,7 +303,8 @@ pages.dashboard = () => {
   const recent = [...state.txns].sort((x, y) => (x.date < y.date ? 1 : -1)).slice(0, 5);
   const gainPct = S.invested ? (S.gain / S.invested) * 100 : NaN;
   const bill = upcoming(state, 45).find((u) => u.kind === 'card');
-  const diff = mv.spending - prev.spending;
+  const pc = m === now ? An.pace(state, todayIso()) : null, base = pc ? pc.lastByNow : prev.spending, diff = (pc ? pc.soFar : mv.spending) - base;
+  const gained = S.gain + S.bankInterest;
   const tile = (href, ic, label, value, sub) => `<a class="kpi card" href="#${href}">${chip(ic)}<span class="label">${label}</span><b class="value">${value}</b><span class="sub">${sub}</span></a>`;
   const own = Object.keys(ASSET_CLASSES).filter((k) => S.byClass[k] > 0), ownTotal = own.reduce((x, k) => x + S.byClass[k], 0);
   const top = mv.spendCats.slice(0, 5), topMax = Math.max(1, ...top.map(([, x]) => x));
@@ -315,15 +321,15 @@ pages.dashboard = () => {
   </section>
   ${resultHtml()}
   <section class="tiles4">
-    ${tile('monthly', 'shopping-bag', `Spent in ${mon}`, flows.length ? short(mv.spending) : '—', flows.length ? (prev.spending ? `${short(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than ${L.monthLabel(L.prevMonth(m)).split(' ')[0]}` : `${short(mv.moneyIn)} came in`) : 'Add a statement')}
+    ${tile('monthly', 'shopping-bag', `Spent in ${mon}`, flows.length ? short(mv.spending) : '—', flows.length ? (base ? `${short(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than ${pc ? 'by this day in ' : ''}${L.monthLabel(L.prevMonth(m)).split(' ')[0]}` : `${short(mv.moneyIn)} came in`) : 'Add a statement')}
     ${tile('monthly', 'piggy-bank', `Left over in ${mon}`, flows.length ? short(mv.moneyIn - mv.spending - mv.invested) : '—', flows.length ? `after ${short(mv.invested)} invested` : 'Add a statement')}
-    ${tile('holdings', 'trending-up', 'Investment gain', S.invested ? `<span class="${signCls(S.gain)}">${short(S.gain)}</span>` : '—', S.invested ? `${Number.isFinite(S.portfolioXirr) ? `${pct(S.portfolioXirr)} a year` : `${pct(gainPct)} on ${short(S.invested)}`}` : 'Add investments')}
+    ${tile('holdings', 'trending-up', 'Gains and interest', S.invested || S.bankInterest ? `<span class="${signCls(gained)}">${short(gained)}</span>` : '—', S.bankInterest ? `with ${short(S.bankInterest)} bank interest` : S.invested ? `${Number.isFinite(S.portfolioXirr) ? `${pct(S.portfolioXirr)} a year` : `${pct(gainPct)} on ${short(S.invested)}`}` : 'Add investments')}
     ${tile('cards', 'credit-card', 'Next card bill', bill ? short(bill.amount) : state.cards.length ? 'All paid' : '—', bill ? `due ${F.parseDate(bill.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : state.cards.length ? 'nothing due' : 'Add a card bill')}
   </section>
   <section class="card needs"><h2>${todos.length ? `Needs you <span class="count">${todos.length}</span>` : 'Nothing needs you'}</h2>
     ${todos.length ? todoHtml(todos) : ''}
     ${chk.count ? `<details class="small checked"><summary>${icon('circle-check')} ${plural(chk.count, 'transaction')} checked</summary><p class="muted">${fmtDate(chk.from)} to ${fmtDate(chk.to)}</p><ul>${chk.passed.map((x) => `<li>✓ ${esc(veil(x))}</li>`).join('')}</ul></details>` : '<p class="muted small">Add a bank or card statement and the app checks it for double charges, fees, missed SIPs and unpaid bills.</p>'}</section>
-  ${flows.length ? `<section class="card"><div class="row-between"><h2>Money in and out</h2><a class="more-link" href="#monthly">Details</a></div>${flowChart(flows.slice(-6))}</section>` : ''}
+  ${flows.length ? `<section class="card"><div class="row-between"><h2>Money in and out</h2><a class="more-link" href="#monthly" data-action="trends">Trends</a></div>${flowChart(flows.slice(-6))}</section>` : ''}
   ${top.length ? `<section class="card"><div class="row-between"><h2>Where it went in ${mon}</h2><a class="more-link" href="#monthly">All</a></div>
     <ul class="bars">${top.map(([k, x]) => `<li class="catbar">${chip(CAT_ICON[k] || 'circle-ellipsis')}<div class="grow"><span class="bar-head"><span>${esc(k)}</span><b>${money(x)}</b></span>${meter(x / topMax)}</div></li>`).join('')}</ul></section>` : ''}
   ${ownTotal ? `<section class="card"><div class="row-between"><h2>What you own</h2><a class="more-link" href="#holdings">Details</a></div>${stackBar(S.byClass, ownTotal)}
@@ -358,31 +364,46 @@ const GROUPS = [
 const schemeName = (n) => (n.match(/SCHEME\s*-?\s*([A-Z]{1,2})\b/i) ? ({ E: 'Equity (E)', C: 'Corporate debt (C)', G: 'Government bonds (G)', A: 'Alternatives (A)' }[n.match(/SCHEME\s*-?\s*([A-Z]{1,2})\b/i)[1].toUpperCase()] || n) : n || 'Scheme');
 const unitsNav = (x) => `${(+x.units).toLocaleString('en-IN', { maximumFractionDigits: 4 })} units × ${money(x.nav, 4)}`;
 const npsDetail = (h) => `${h.schemes?.length ? `<ul class="list small">${h.schemes.map((x) => `<li><div class="grow"><b>${esc(schemeName(x.name))}</b><div class="muted">${unitsNav(x)}</div></div><b>${money(x.value)}</b></li>`).join('')}</ul>` : ''}
-  ${h.ledger?.length ? `<details class="small"><summary>${plural(h.ledger.length, 'transaction')}</summary><ul class="list">${h.ledger.map((c) => `<li><div class="grow">${esc(c.what)}<div class="muted">${fmtDate(c.date)}</div></div><b>${c.type === 'charge' ? `Charge ${money(c.amount, 2)}` : c.type === 'out' ? `Taken out ${money(c.amount)}` : money(c.amount)}</b></li>`).join('')}</ul></details>` : ''}`;
+  ${h.ledger?.length ? `<details class="small"><summary>${plural(h.ledger.length, 'transaction')}</summary><ul class="list">${h.ledger.map((c) => `<li><div class="grow">${esc(c.what)}<div class="muted">${fmtDate(c.date)}</div></div><b>${c.type === 'interest' ? `<span class="pos">+${money(c.amount)}</span>` : c.type === 'charge' ? `Charge ${money(c.amount, 2)}` : c.type === 'out' ? `Taken out ${money(c.amount)}` : money(c.amount)}</b></li>`).join('')}</ul></details>` : ''}`;
 function holdingRow(h, assets) {
   const v = holdingValue(h), inv = +h.invested || 0, g = v - inv, x = holdingXirr(h);
   const sub = [h.account, h.folio ? `folio ${h.folio}` : '', h.maturityDate ? `matures ${fmtDate(h.maturityDate)}` : '', h.premiumDue ? `premium ${fmtDate(h.premiumDue)}` : ''].filter(Boolean).join(' · ');
   const fact = (k, val) => `<div><div class="label">${k}</div><b>${val}</b></div>`;
+  const e = An.earnings({ ...state, holdings: [h] }, todayIso()), acc = e.epf[0]?.accruing;
   return `<li><details class="hrow"><summary><div class="grow"><b>${esc(h.name)}</b>${sub ? `<div class="muted small">${esc(sub)}</div>` : ''}</div>
-      <div class="r"><b>${money(v)}</b><div class="small ${signCls(g)}">${h.type === 'cash' ? '' : hasCost(h) ? `${g >= 0 ? '+' : ''}${pct((g / inv) * 100)}` : '<span class="muted">cost unknown</span>'}</div></div></summary>
+      <div class="r"><b>${money(v)}</b><div class="small ${signCls(g)}">${h.type === 'cash' ? (e.bankTotal ? `+${money(e.bankTotal)} interest` : '') : hasCost(h) ? `${g >= 0 ? '+' : ''}${pct((g / inv) * 100)}` : '<span class="muted">cost unknown</span>'}</div></div></summary>
     <div class="facts">${+h.units ? fact('Units', (+h.units).toLocaleString('en-IN', { maximumFractionDigits: 3 })) : ''}${+h.price ? fact('Price / NAV', money(h.price, 2) + (h.navDate ? ` <span class="muted small">${fmtDate(h.navDate)}</span>` : '')) : ''}
-      ${hasCost(h) ? fact('Invested', money(inv)) + fact('Gain', `<span class="${signCls(g)}">${money(g)}</span>`) + fact('Yearly return', pct(x)) : ''}${fact('Share of total', assets ? pct((v / assets) * 100) : '—')}</div>
+      ${hasCost(h) ? fact(h.type === 'epf' ? 'Paid in' : 'Invested', money(inv)) + fact(h.type === 'epf' ? 'Interest so far' : 'Gain', `<span class="${signCls(g)}">${money(g)}</span>`) + (Number.isFinite(x) ? fact('Yearly return', pct(x)) : '') : ''}${h.type === 'cash' && e.bank[0] ? fact(`Interest ${e.fy}`, money(e.bankFy)) + fact('Interest so far', money(e.bankTotal)) : ''}${acc ? fact('Building up', `about ${money(acc.amount)}`) : ''}${fact('Share of total', assets ? pct((v / assets) * 100) : '—')}</div>
+    ${h.type === 'epf' && h.ledger?.length ? `<p class="small muted">${acc ? `Interest since ${L.monthLabel(acc.since)} is an estimate at ${acc.rate}% a year. It joins your balance after EPFO credits it. ` : ''}Interest is counted from ${L.monthLabel(h.ledger[h.ledger.length - 1].date.slice(0, 7))}, the start of your oldest passbook. Add earlier years' passbooks to count more.</p>` : ''}
     ${npsDetail(h)}
     ${h.costUnknown && h.type === 'insurance' ? '<div class="small muted">This statement covers only part of the policy, so the gain is not shown. Tap Edit and enter all the premiums you have paid so far as Invested.</div>' : h.costUnknown ? '<div class="small muted">No buy cost on record, so the gain shows as zero. Import your broker\'s holdings report or edit the holding to add it.</div>' : ''}
     <div class="toolbar" style="margin-top:8px">${h.type === 'insurance' ? `<button class="btn small" data-action="premium-paid" data-id="${h.id}">Premium paid</button>` : ''}<button class="btn small" data-action="buy-holding" data-id="${h.id}">+ Add money</button><button class="btn small" data-action="edit-holding" data-id="${h.id}">Edit</button><button class="btn small danger" data-action="del-holding" data-id="${h.id}">Delete</button></div>
   </details></li>`;
 }
 
+/** Market gain, EPF interest and bank interest side by side. */
+function earnedCard() {
+  const e = An.earnings(state, todayIso());
+  const row = (ic, label, sub, v) => `<li>${chip(ic)}<div class="grow"><b>${label}</b>${sub ? `<div class="muted small">${sub}</div>` : ''}</div><b class="${signCls(v)}">${v == null ? '—' : signed(v)}</b></li>`;
+  const acc = e.epf.reduce((a, x) => a + (x.accruing?.amount || 0), 0), rows = [
+    e.market != null ? row('trending-up', 'Funds, shares, NPS and policies', 'Value today against what you put in', e.market) : '',
+    e.epf.length ? row('building-2', 'EPF interest', e.epf.some((x) => x.known) ? `Credited so far${acc ? `. About ${money(acc)} more is building up` : ''}` : 'Add your passbook PDF to see it', e.epf.some((x) => x.known) ? e.epfTotal : null) : '',
+    e.bank.length ? row('piggy-bank', 'Savings account interest', e.bankTotal ? `${money(e.bankFy)} of it in ${e.fy}` : 'None in your statements yet. Banks usually pay it every 3 months', e.bankTotal || null) : '',
+    e.deposits != null ? row('lock', 'FD, RD and PPF', 'Value today against what you put in', e.deposits) : ''].filter(Boolean);
+  return rows.length ? `<div class="card"><div class="row-between"><h2>What your money earned</h2><b class="${signCls(e.total)}">${signed(e.total)}</b></div><ul class="list">${rows.join('')}</ul>${e.bankFy ? '<p class="small muted">Savings interest counts as income: include it in your tax return.</p>' : ''}</div>` : '';
+}
+
 pages.holdings = () => {
   const S = summary(state);
   const known = new Set(GROUPS.flatMap(([, t]) => t));
   const groups = GROUPS.map(([label, types]) => [label, state.holdings.filter((h) => types.includes(h.type) || (label.startsWith('Gold') && !known.has(h.type)))]).filter(([, hs]) => hs.length);
-  const liab = state.liabilities.map((l) => `<li><div class="grow"><b>${esc(l.name)}</b><div class="muted small">${+l.rate ? `${pct(+l.rate)} interest` : ''}${+l.emi ? ` · EMI ${money(l.emi)}` : ''}</div></div><div class="r"><b>${money(l.outstanding)}</b><div class="toolbar"><button class="btn small" data-action="edit-liab" data-id="${l.id}">Edit</button><button class="btn small danger" data-action="del-liab" data-id="${l.id}" aria-label="Delete">✕</button></div></div></li>`).join('');
+  const liab = state.liabilities.map((l) => `<li><div class="grow"><b>${esc(l.name)}</b><div class="muted small">${+l.rate ? `${pct(+l.rate)} interest` : ''}${+l.emi ? ` · EMI ${money(l.emi)}${l.emiDay ? ` on the ${ordinal(+l.emiDay)}` : ''}` : ''}</div></div><div class="r"><b>${money(l.outstanding)}</b><div class="toolbar"><button class="btn small" data-action="edit-liab" data-id="${l.id}">Edit</button><button class="btn small danger" data-action="del-liab" data-id="${l.id}" aria-label="Delete">✕</button></div></div></li>`).join('');
   return `
   <div class="page-head"><h1>Investments</h1>
     <div class="toolbar"><a class="btn" href="#update">Update balances</a><a class="btn primary" href="#add">Add</a></div></div>
   ${state.holdings.length ? `<div class="card hero monthly-hero"><div class="label">Total value</div><div class="big">${short(S.assets)}</div>
-    <div class="hero-row"><div><small>You put in</small><b>${short(S.invested)}</b></div><div><small>Gain</small><b class="${signCls(S.gain)}">${short(S.gain)}</b></div><div><small>${Number.isFinite(S.portfolioXirr) ? 'Yearly return' : 'In the bank'}</small><b>${Number.isFinite(S.portfolioXirr) ? pct(S.portfolioXirr) : short(S.byClass.cash)}</b></div></div></div>` : ''}
+    <div class="hero-row"><div><small>You put in</small><b>${short(S.invested)}</b></div><div><small>Gains and interest</small><b class="${signCls(S.gain + S.bankInterest)}">${short(S.gain + S.bankInterest)}</b></div><div><small>${Number.isFinite(S.portfolioXirr) ? 'Yearly return' : 'In the bank'}</small><b>${Number.isFinite(S.portfolioXirr) ? pct(S.portfolioXirr) : short(S.byClass.cash)}</b></div></div></div>` : ''}
+  ${earnedCard()}
   ${groups.length ? groups.map(([label, hs]) => {
     const tot = hs.reduce((a, h) => a + holdingValue(h), 0), hc = hs.filter(hasCost), inv = hc.length, gain = hc.reduce((a, h) => a + holdingValue(h) - +h.invested, 0);
     return `<div class="card"><div class="row-between"><h2 style="margin:0">${esc(label)}</h2><div class="r"><b>${short(tot)}</b><div class="small ${signCls(gain)}">${inv ? `${gain >= 0 ? '+' : ''}${short(gain)}` : ''}</div></div></div>
@@ -407,16 +428,24 @@ pages.sips = () => {
       <div class="toolbar">${paid ? '' : `<button class="btn small primary" data-action="sip-paid" data-id="${s.id}">Mark paid</button>`}<button class="btn small" data-action="edit-sip" data-id="${s.id}">Edit</button><button class="btn small danger" data-action="del-sip" data-id="${s.id}" aria-label="Delete">✕</button></div></li>`;
   }).join('');
   const total = state.sips.filter((s) => s.active !== false && s.kind !== 'rd').reduce((a, s) => a + (+s.amount || 0), 0);
+  const cash = T.cashCheck(state, today()), auto = An.regular(state, todayIso()).filter((r) => r.cat !== 'Investments' && !state.liabilities.some((l) => l.emiDay && Math.abs(l.emi - r.amount) < 1) && !(state.reminders || []).some((x) => x.name === r.name));
+  const cal = state.settings.calendar, calOld = cal && cal.sig !== R.signature(state, today());
   const avgStep = state.sips.length ? state.sips.reduce((a, s) => a + (+s.stepUpPct || 0), 0) / state.sips.length : 0;
   return `
-  <div class="page-head"><div><h1>Reminders</h1><div class="muted">SIPs, card bills and premiums. Tap <b>Mark paid</b> once the money has left your account.</div></div>
-    <div class="toolbar"><button class="btn primary" data-action="add-sip">+ Add SIP</button></div></div>
+  <div class="page-head"><div><h1>Reminders</h1><div class="muted">Payments found in your statements tick themselves off.</div></div>
+    <div class="toolbar"><button class="btn primary" data-action="rem-add">+ Reminder</button><button class="btn" data-action="add-sip">+ SIP</button></div></div>
+  ${cash?.items.length ? `<div class="card ${cash.short ? 'alert' : ''}"><div class="row-between"><div><b>${cash.short ? `${money(cash.short)} short for the next ${cash.days} days` : `Enough for the next ${cash.days} days`}</b><div class="muted small">${money(cash.need)} due, ${money(cash.have)} in your bank at last update</div></div>${chip('landmark')}</div></div>` : ''}
   <div class="card"><h2>Next 30 days</h2>${upcomingList(upcoming(state, 30))}</div>
   <div class="card"><h2>Your SIPs ${total ? `<span class="muted small">· ${money(total)} a month</span>` : ''}</h2>${rows ? `<ul class="list">${rows}</ul>` : '<div class="muted small">No SIPs yet. Add each one with its debit date and you\'ll be reminded every month.</div>'}</div>
-  <div class="card"><h2>Get reminded on your phone</h2>
-    <p class="small">Add every SIP, card due date and premium to your phone's calendar in one go. Alerts come 2 days before each SIP and 3 days before each card bill, even when this app is closed.</p>
-    <div class="toolbar"><button class="btn primary" data-action="export-ics">Add to my calendar</button><button class="btn" data-action="enable-notify">${state.settings.notifications ? 'App alerts are on' : 'Also alert me in this app'}</button></div>
-    <details class="small"><summary>How do I open the calendar file?</summary><ol><li>Tap <b>Add to my calendar</b>; a file called <i>wealth-os-reminders.ics</i> downloads.</li><li>Open it from your notifications or the Files app and choose <b>Google Calendar</b> (or Calendar).</li><li>Tap <b>Add all</b>. If you add or change a SIP later, do this again.</li></ol></details></div>
+  ${auto.length ? `<div class="card"><h2>Other monthly payments <span class="muted small">· ${money(auto.reduce((a, r) => a + r.amount, 0))} a month</span></h2><p class="small muted">Found in your statements. Tap Remind for the ones you pay yourself.</p>
+    <ul class="list">${auto.map((r) => `<li>${chip(CAT_ICON[r.cat] || 'circle-ellipsis')}<div class="grow"><b>${esc(r.name)}</b><div class="muted small">${money(r.amount)} around the ${ordinal(r.day)}</div></div><button class="btn small" data-action="rem-from" data-id="${esc(r.key)}">Remind</button></li>`).join('')}</ul></div>` : ''}
+  <div class="card"><h2>Alerts when the app is closed</h2>
+    ${calOld ? '<div class="callout warn small">Your reminders changed since you added them to the calendar. Add them again.</div>' : cal ? `<div class="callout small">Added to your calendar ${agoWords(cal.on)}.</div>` : ''}
+    <p class="small">Puts a year of 9 am events in your phone's calendar: 3 days before a card bill and on the day, 1 day before a SIP, 2 before an EMI, 7 before a premium.</p>
+    <label class="check small"><input type="checkbox" data-calnames ${state.settings.calNames ? 'checked' : ''}> Show names such as the card or fund. Leave this off if your calendar syncs to Google. Amounts are never included.</label>
+    <div class="toolbar"><button class="btn primary" data-action="export-ics">${cal ? 'Add again' : 'Add to my calendar'}</button><button class="btn" data-action="enable-notify">${state.settings.notifications ? 'Turn off app alerts' : 'Turn on app alerts'}</button></div>
+    <details class="small"><summary>How do I open the calendar file?</summary><ol><li>Tap the button; a file called <i>wealth-os-reminders.ics</i> downloads.</li><li>Open it from your notifications or the Files app and choose your calendar app.</li><li>Tap <b>Add all</b>. Adding again updates the same events. To remove something you deleted here, search your calendar for <i>Wealth OS</i>.</li></ol></details>
+    <p class="small muted">App alerts show when you open the app. If it is installed on your home screen, Chrome may also show them in the background, at times it chooses, so use the calendar for anything important.</p></div>
   ${total ? `<div class="card"><h2>Where your SIPs can take you</h2><p class="muted small">${money(total)} a month with a ${pct(avgStep, 0)} yearly step-up, at an assumed 12% a year (not guaranteed).</p>
     <div class="hero-row">${[10, 15, 20].map((y) => `<div><div class="label">${y} years</div><b>${short(F.sipFutureValue(total, 12, y, avgStep))}</b></div>`).join('')}</div></div>` : ''}`;
 };
@@ -443,7 +472,7 @@ const cardSetupFields = () => [
   { key: 'outstanding', label: 'Amount you owe right now', type: 'number', default: 0 },
   { key: 'annualFee', label: 'Annual fee', type: 'number', default: 0 },
 ];
-const loanFields = () => [{ key: 'name', label: 'Loan', required: true, placeholder: 'Home loan' }, { key: 'outstanding', label: 'Outstanding', type: 'number' }, { key: 'rate', label: 'Interest % / yr', type: 'number' }, { key: 'emi', label: 'EMI', type: 'number' }];
+const loanFields = () => [{ key: 'name', label: 'Loan', required: true, placeholder: 'Home loan' }, { key: 'outstanding', label: 'Outstanding', type: 'number' }, { key: 'rate', label: 'Interest % / yr', type: 'number' }, { key: 'emi', label: 'EMI', type: 'number' }, { key: 'emiDay', label: 'EMI day of the month', type: 'number', hint: 'To be reminded' }];
 const setupFields = (a) => (a.how === 'card' ? cardSetupFields() : a.how === 'loan' ? loanFields() : quickForms[a.how].fields);
 
 function setupList() {
@@ -642,7 +671,7 @@ function stmtSummaryHtml(p) {
   const li = (k, v) => (v == null || v === '' ? '' : `<li><div class="grow">${k}</div><b>${v}</b></li>`);
   if (p.kind === 'bank') return li('Bank', esc(p.bank || '—')) + li('Account ending', esc(p.last4 || '—')) + li('Transactions', p.txns.length) + li('Closing balance', p.current ? `${money(p.current.value, 2)} <small class="muted">on ${fmtDate(p.current.date)}</small>` : null);
   if (p.kind === 'card') return li('Card ending', esc(p.last4 || '—')) + li('Total due', money(s.bill, 2)) + li('Minimum due', money(s.minDue, 2)) + li('Pay by', s.dueDate ? fmtDate(s.dueDate) : null) + li('Spent this bill', money(s.spend)) + li('Credit limit', s.limit ? money(s.limit) : null);
-  if (p.kind === 'epf') return li('Balance', money(s.balance)) + li('Your share', money(s.employee)) + li("Employer's share", money(s.employer)) + li('Months', Object.keys(p.months).length);
+  if (p.kind === 'epf') return li('Balance', money(s.balance)) + li('Your share', money(s.employee)) + li("Employer's share", money(s.employer)) + li('Interest credited in this file', s.interest ? money(s.interest) : 'none yet') + li('Months', Object.keys(p.months).length);
   if (p.kind === 'nps') return li('PRAN', p.pran ? `••${esc(p.pran.slice(-4))}` : null) + li('Value', s.value != null ? `${money(s.value, 2)} <small class="muted">${s.date ? `on ${fmtDate(s.date)}` : ''}</small>` : null) + li('Total contributed', s.contributions != null ? money(s.contributions) : null)
     + (p.schemes || []).map((x) => li(`${esc(schemeName(x.name))}<div class="muted small">${unitsNav(x)}</div>`, money(x.value, 2))).join('')
     + li('Contributions in this file', p.contribs?.length ? `${p.contribs.length}, ${money(p.contribs.reduce((a, c) => a + c.amount, 0))}` : 'none found');
@@ -655,7 +684,7 @@ function stmtMonthsHtml(p) {
     const x = p.months[m];
     if (p.kind === 'bank') return `in ${money(x.credits)} · out ${money(x.debits)}${x.end != null ? ` · closing <b>${money(x.end)}</b>` : ''}`;
     if (p.kind === 'card') return `bill <b>${money(x.bill)}</b> · spent ${money(x.spend)}`;
-    return `${x.added ? `put in <b>${money(x.added)}</b>` : ''}${x.added && x.end != null ? ' · ' : ''}${x.end != null ? `value ${money(x.end)}` : ''}` || '—';
+    return `${x.added ? `put in <b>${money(x.added)}</b>` : ''}${x.interest ? `${x.added ? ' · ' : ''}interest <b>${money(x.interest)}</b>` : ''}${(x.added || x.interest) && x.end != null ? ' · ' : ''}${x.end != null ? `value ${money(x.end)}` : ''}` || '—';
   };
   const have = (m) => (stmt.target && stmt.target !== 'new' && L.ensureLedger(state).months[m]?.[stmt.target]?.src === 'statement');
   return `<h3>Month by month</h3><ul class="list">${ms.map((m) => `<li><div class="grow"><b style="white-space:nowrap">${L.monthLabel(m)}</b>${have(m) ? '<div class="muted small">replaces saved</div>' : ''}</div><div class="r small">${cell(m)}</div></li>`).join('')}</ul>`;
@@ -693,7 +722,7 @@ function createAccountFor(p) {
   }
   let h;
   if (p.kind === 'bank') h = { ...base, name: newAccountName(p), type: 'cash', assetClass: 'cash', account: p.bank || '', last4: p.last4 || '', value: 0, invested: 0 };
-  else if (p.kind === 'epf') h = { ...base, name: 'EPF', type: 'epf', assetClass: 'debt', account: 'EPFO', memberId: p.memberId || '', value: 0, invested: (s.employee || 0) + (s.employer || 0) };
+  else if (p.kind === 'epf') h = { ...base, name: 'EPF', type: 'epf', assetClass: 'debt', account: 'EPFO', memberId: p.memberId || '', value: 0, invested: 0 };
   else if (p.kind === 'nps') h = { ...base, name: newAccountName(p), type: 'nps', assetClass: 'equity', account: 'NPS', tier: p.tier || 'I', pran: p.pran || '', value: 0, invested: s.contributions || 0 };
   else h = { ...base, name: newAccountName(p), type: 'insurance', assetClass: s.fundValue != null ? 'equity' : 'debt', account: p.insurer || '', policyNo: p.policyNo || '', policyKind: s.fundValue != null ? 'ulip' : 'endowment',
     value: 0, invested: s.paidToDate || 0, costUnknown: !s.paidToDate, premium: s.premium || 0, premiumFreq: 12, premiumDue: '', sumAssured: s.sumAssured || 0 };
@@ -715,7 +744,8 @@ function updateAccountFrom(key, p, share = 1) {
       if (s.dueDate) c.dueDay = +s.dueDate.slice(8, 10);
       if (s.dueDate) c.dueDays = Math.max(1, F.daysBetween(s.statementDate, s.dueDate));
     }
-    if (s.bill != null && newer(c)) { c.outstanding = Math.max(0, s.bill); c.updatedAt = s.statementDate || todayIso(); c.lastBill = { bill: s.bill, minDue: s.minDue, dueDate: s.dueDate, date: s.statementDate }; }
+    const again = c.lastBill?.settled && c.lastBill.date === s.statementDate; // the same bill picked again after it was paid
+    if (s.bill != null && newer(c) && !again) { c.outstanding = Math.max(0, s.bill); c.updatedAt = s.statementDate || todayIso(); c.lastBill = { bill: s.bill, minDue: s.minDue, dueDate: s.dueDate, date: s.statementDate }; }
     return;
   }
   const h = state.holdings.find((x) => `h:${x.id}` === key);
@@ -725,7 +755,8 @@ function updateAccountFrom(key, p, share = 1) {
   if (p.policyNo && !h.policyNo) h.policyNo = p.policyNo;
   if (p.memberId && !h.memberId) h.memberId = p.memberId;
   // a value typed by hand in the last few days gives way to the statement, whose date is always a little behind
-  const used = !!cur && (newer(h) || (['nps', 'insurance'].includes(p.kind) && !h.schemes?.length && h.updatedAt && F.daysBetween(cur.date, h.updatedAt) <= 10));
+  const typedGain = p.kind === 'epf' && !h.ledger?.length && (!h.memberId || h.memberId === p.memberId && h.costUnknown === false) && hasCost(h) && holdingValue(h) > +h.invested ? { amount: holdingValue(h) - h.invested, date: h.updatedAt || todayIso() } : null;
+  const used = !!cur && (newer(h) || (p.kind === 'epf' && cur.date.slice(0, 7) >= String(h.updatedAt).slice(0, 7)) || (['nps', 'insurance'].includes(p.kind) && !h.schemes?.length && h.updatedAt && F.daysBetween(cur.date, h.updatedAt) <= 10));
   if (cur && !used && ['nps', 'insurance'].includes(p.kind)) toast(`This ${p.kind === 'nps' ? 'NPS' : 'policy'} statement is older than the value you have, so the value was kept.`);
   if (used) { h.value = Math.round(cur.value * share * 100) / 100; h.units = 0; h.updatedAt = cur.date || todayIso(); }
   if (p.kind === 'nps') {
@@ -739,7 +770,12 @@ function updateAccountFrom(key, p, share = 1) {
       if (Math.abs(paid.reduce((a, c) => a + c.amount, 0) - h.invested) <= Math.max(2, h.invested * 0.001)) h.txns = paid.map((c) => ({ date: c.date, amount: c.amount, units: 0 })); // complete history: a true yearly return
     }
   }
-  if (p.kind === 'epf' && s.employee != null) h.invested = Math.max(+h.invested || 0, 0) || (s.employee + s.employer);
+  if (p.kind === 'epf' && s.employee != null) {
+    h.ledger = L.mergeRows(h.ledger, p.rows || []);
+    if (p.interestUpto > (h.interestUpto || '')) h.interestUpto = p.interestUpto;
+    if (typedGain) h.typedGain = typedGain;
+    epfCost(h);
+  }
   if (p.kind === 'insurance') {
     if (s.nextDue && (!h.premiumDue || s.nextDue > h.premiumDue)) h.premiumDue = s.nextDue;
     if (s.sumAssured) h.sumAssured = s.sumAssured;
@@ -755,6 +791,12 @@ function updateAccountFrom(key, p, share = 1) {
     }
     if (s.paidToDate > (+h.invested || 0)) { h.invested = Math.round(s.paidToDate); h.costUnknown = false; }
   }
+}
+
+/** EPF: what was paid in = balance minus the interest credited. A gain you typed yourself covers the time before the passbooks. */
+function epfCost(h) {
+  const credits = (h.ledger || []).filter((c) => c.type === 'interest'), sum = (l) => l.reduce((a, c) => a + c.amount, 0), t = h.typedGain;
+  h.invested = Math.max(0, Math.round((holdingValue(h) - sum(credits) - (t ? Math.max(0, t.amount - sum(credits.filter((c) => c.date <= t.date))) : 0)) * 100) / 100);
 }
 
 const scaleMonths = (months, k) => Object.fromEntries(Object.entries(months).map(([m, x]) => [m, Object.fromEntries(Object.entries(x).map(([f, v]) => [f, typeof v === 'number' ? Math.round(v * k * 100) / 100 : v]))]));
@@ -786,12 +828,12 @@ function storeStatement(fileName, p, key) {
   } else {
     months = L.applyStatement(state, key, p);
     updateAccountFrom(key, p);
-    if (p.kind === 'nps' || p.kind === 'insurance') L.refreshAdded(state, key, state.holdings.find((h) => `h:${h.id}` === key)?.ledger, months);
+    if (['nps', 'insurance', 'epf'].includes(p.kind)) L.refreshAdded(state, key, state.holdings.find((h) => `h:${h.id}` === key)?.ledger, months);
   }
   const nT = p.itemised ? M.addStatementTxns(state, key, p.txns, uid) : 0;
   (state.settings.lastStatement ||= {})[stmtLogKey(p)] = todayIso();
   const n = months?.length || 0;
-  if (n) state._month = nT ? p.txns.map((t) => t.date.slice(0, 7)).sort().pop() : [...months].sort().pop();
+  if (n && ['bank', 'card'].includes(p.kind)) state._month = nT ? p.txns.map((t) => t.date.slice(0, 7)).sort().pop() : [...months].sort().pop();
   state._cat = ''; state._q = '';
   (state.settings.stmtOn ||= {})[key] = todayIso();
   const who = key === 'nps:all' ? 'NPS' : L.accounts(state).find((x) => x.key === key)?.name || fileName;
@@ -847,7 +889,8 @@ function txnRow(t) {
 }
 function txnListHtml(m) {
   const q = (state._q || '').toLowerCase();
-  const hit = state.txns.filter((t) => t.date.startsWith(m) && (!state._cat || (t.cat === state._cat && t.amount < 0)) && (!q || `${t.desc} ${t.note || ''} ${t.cat} ${acctName(t.acct)} ${Math.abs(t.amount)}`.toLowerCase().includes(q)))
+  const pool = state._acct ? An.accountView(state, state._acct, m).list : state.txns.filter((t) => t.date.startsWith(m));
+  const hit = pool.filter((t) => (!state._cat || (t.cat === state._cat && t.amount < 0) || (t.cat === 'Refunds' && M.refundOf(t) === state._cat)) && (!q || `${t.desc} ${t.note || ''} ${t.cat} ${acctName(t.acct)} ${Math.abs(t.amount)}`.toLowerCase().includes(q)))
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   if (!hit.length) return `<div class="muted small">${q || state._cat ? 'Nothing matches.' : 'No transactions in this month yet.'}</div>`;
   const cap = state._allTxns ? hit.length : 60;
@@ -858,11 +901,51 @@ function txnListHtml(m) {
   }
   return `<ul class="txns">${out}</ul>${hit.length > cap ? `<button class="btn block" data-action="txn-all">Show all ${hit.length}</button>` : ''}`;
 }
+const moneyHead = () => `<div class="page-head"><h1>Money</h1><div class="chips" role="group" aria-label="View">${[['month', 'Month'], ['trends', 'Trends']].map(([k, l]) => `<button data-action="money-view" data-view="${k}" aria-pressed="${(state._view || 'month') === k}">${l}</button>`).join('')}</div></div>`;
+const monthNav = (months, m, idx) => `<div class="month-nav">
+    <button class="btn" data-action="month-step" data-dir="-1" ${idx <= 0 ? 'disabled' : ''} aria-label="Previous month">‹</button>
+    <select data-month aria-label="Month">${months.slice().reverse().map((x) => `<option value="${x}" ${x === m ? 'selected' : ''}>${L.monthLabel(x, true)}</option>`).join('')}</select>
+    <button class="btn" data-action="month-step" data-dir="1" ${idx >= months.length - 1 ? 'disabled' : ''} aria-label="Next month">›</button>
+  </div>`;
+/** One statement on its own: a bank account for the month, or a card for the days its bill covers. */
+function accountPage(key, m, a) {
+  const v = An.accountView(state, key, m), top = Math.max(1, ...v.spendCats.map(([, x]) => x)), dm = (d) => F.parseDate(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  const fact = (k, x) => `<div><small>${k}</small><b>${x}</b></div>`;
+  return `<div class="card hero monthly-hero"><div class="label">Spent from ${esc(a.name)}</div><div class="big">${money(v.spending)}</div>
+    <div class="muted small">${v.cycle ? `Bill period ${dm(v.cycle.from)} to ${dm(v.cycle.to)}` : L.monthLabel(m, true)}</div>
+    <div class="hero-row">${v.cycle ? fact('Bill', money(v.cycle.bill)) + (v.cycle.dueDate ? fact('Pay by', dm(v.cycle.dueDate)) : '') : key.startsWith('c:') ? '' : fact('Came in', money(v.moneyIn)) + fact('Invested', money(v.invested))}${fact('Transactions', v.list.length)}</div></div>
+  ${v.spendCats.length ? `<div class="card"><h2>Where it went</h2><ul class="bars">${v.spendCats.map(([k, x]) => `<li><button class="barbtn" data-action="cat-filter" data-cat="${esc(k)}" aria-pressed="${state._cat === k}"><span class="bar-head"><span>${esc(k)} <small class="muted">${pct((x / v.spending) * 100, 0)}</small></span><b>${money(x)}</b></span>${meter(x / top)}</button></li>`).join('')}</ul></div>` : ''}
+  <div class="card" id="txns"><div class="row-between"><h2>Transactions</h2>${state._cat ? `<button class="btn small" data-action="cat-filter" data-cat="${esc(state._cat)}">${esc(state._cat)} ✕</button>` : ''}</div>
+    <input type="search" data-txnq placeholder="Search payee, amount" aria-label="Search transactions" value="${esc(state._q || '')}"><div id="txn-list">${txnListHtml(m)}</div></div>`;
+}
+/** Several months side by side. */
+function trendsPage() {
+  const now = todayIso(), t = An.categoryTrend(state, now), reg = An.regular(state, now), who = An.topPayees(state, t.months.slice(-3)), short3 = (m) => L.monthLabel(m).split(' ')[0];
+  if (!t.months.length) return `${moneyHead()}<div class="card"><h2>No spending recorded yet</h2><p class="muted">Add a bank or card statement to see trends.</p><a class="btn primary" href="#add">Add</a></div>`;
+  const vs = t.months.map((m) => L.monthView(state, m)), inn = vs.reduce((a, v) => a + v.moneyIn, 0), out = vs.reduce((a, v) => a + v.spending, 0), n = t.months.length, last = t.months[n - 1], partial = last === now.slice(0, 7);
+  const e = An.earnings(state, now), kept = inn > 0 ? ((inn - out) / inn) * 100 : NaN;
+  const moved = n > 1 && !partial ? t.cats.filter((c) => Math.abs(c.change) >= 500 && Math.abs(c.change) >= 0.2 * Math.max(c.usual, 1)).sort((a, b) => Math.abs(b.change) - Math.abs(a.change)).slice(0, 5) : [];
+  return `${moneyHead()}
+  <div class="card hero monthly-hero"><div class="label">Average spending a month</div><div class="big">${money(out / n)}</div><div class="muted small">${n > 1 ? `${short3(t.months[0])} to ${L.monthLabel(last)}` : L.monthLabel(last)}${partial ? ', this month still running' : ''}</div>
+    <div class="hero-row"><div><small>Came in, average</small><b>${money(inn / n)}</b></div><div><small>Not spent</small><b class="${signCls(kept)}">${pct(kept, 0)}</b></div><div><small>Regular payments</small><b>${money(reg.reduce((a, r) => a + r.amount, 0))}</b></div></div></div>
+  <div class="card"><h2>Money in and out</h2>${flowChart(t.months)}</div>
+  ${moved.length ? `<div class="card"><h2>What changed in ${short3(last)}</h2><ul class="list">${moved.map((c) => `<li>${chip(CAT_ICON[c.cat] || 'circle-ellipsis')}<div class="grow"><b>${esc(c.cat)}</b><div class="muted small">${money(c.by[n - 1])}, usually ${money(c.usual)}</div></div><b class="${c.change > 0 ? 'neg' : 'pos'}">${c.change > 0 ? '▲' : '▼'} ${money(Math.abs(c.change))}</b></li>`).join('')}</ul></div>` : ''}
+  <div class="card"><h2>Spending by category</h2><div class="scroll-x"><table class="heat"><thead><tr><th>Category</th>${t.months.map((m) => `<th>${short3(m)}</th>`).join('')}</tr></thead><tbody>${t.cats.map((c) => { const top = Math.max(1, ...c.by); return `<tr><th>${esc(c.cat)}</th>${c.by.map((x) => `<td><i style="opacity:${(0.32 * x / top).toFixed(2)}"></i><span>${x ? short(x) : '–'}</span></td>`).join('')}</tr>`; }).join('')}</tbody><tfoot><tr><th>Total</th>${vs.map((v) => `<td><span>${short(v.spending)}</span></td>`).join('')}</tr></tfoot></table></div><p class="small muted">Darker means higher for that category.</p></div>
+  ${reg.length ? `<div class="card"><h2>Regular payments</h2><ul class="list">${reg.map((r) => `<li>${chip(CAT_ICON[r.cat] || 'circle-ellipsis')}<div class="grow"><b>${esc(r.name)}</b><div class="muted small">around the ${ordinal(r.day)}, ${esc(acctName(r.acct))}</div></div><b>${money(r.amount)}</b></li>`).join('')}</ul></div>` : ''}
+  ${who.length ? `<div class="card"><h2>Who you paid most</h2><p class="small muted">${n > 1 ? `Last ${Math.min(3, n)} months` : L.monthLabel(last)}</p><ul class="bars">${who.map((p) => `<li><span class="bar-head"><span>${esc(p.name)} <small class="muted">${plural(p.count, 'payment')}</small></span><b>${money(p.total)}</b></span>${meter(p.total / who[0].total)}</li>`).join('')}</ul></div>` : ''}
+  ${e.bank.length || e.epf.length ? earnedCard() : ''}`;
+}
 pages.monthly = () => {
   const now = todayIso(), months = L.ledgerMonths(state, now), m = shownMonth(), idx = months.indexOf(m);
   const v = L.monthView(state, m), before = L.monthView(state, L.prevMonth(m));
   const txns = state.txns.filter((t) => t.date.startsWith(m));
   const left = v.moneyIn - v.spending - v.invested;
+  if (state._view === 'trends') return trendsPage();
+  const accts = An.byAccount(state, m), pickable = [...accts, ...v.bills.length ? state.cards.filter((c) => !accts.some((a) => a.key === `c:${c.id}`) && An.accountView(state, `c:${c.id}`, m).list.length).map((c) => ({ key: `c:${c.id}`, name: c.name, type: 'card' })) : []];
+  if (state._acct && !pickable.some((a) => a.key === state._acct)) state._acct = '';
+  const nav = moneyHead() + monthNav(months, m, idx) + (pickable.length > 1 ? `<div class="chips" role="group" aria-label="Statement">${[{ key: '', name: 'All' }, ...pickable].map((a) => `<button data-action="acct-pick" data-key="${a.key}" aria-pressed="${(state._acct || '') === a.key}">${esc(a.name)}</button>`).join('')}</div>` : '');
+  if (state._acct) return nav + accountPage(state._acct, m, pickable.find((a) => a.key === state._acct));
+  const pc = m === now.slice(0, 7) ? An.pace(state, now) : null, loose = An.unsorted(state, m);
   const limits = Object.entries(state.budgets).filter(([, x]) => +x > 0);
   const spent = Object.fromEntries(v.spendCats);
   const cats = [...v.spendCats, ...limits.filter(([k]) => !spent[k]).map(([k]) => [k, 0])];
@@ -872,17 +955,15 @@ pages.monthly = () => {
   const firstFull = series.findIndex((x) => x.complete);
   const rows = v.rows.filter((r) => r.end != null);
   return `
-  <div class="page-head"><div><h1>Money</h1></div></div>
-  <div class="month-nav">
-    <button class="btn" data-action="month-step" data-dir="-1" ${idx <= 0 ? 'disabled' : ''} aria-label="Previous month">‹</button>
-    <select data-month aria-label="Month">${months.slice().reverse().map((x) => `<option value="${x}" ${x === m ? 'selected' : ''}>${L.monthLabel(x, true)}</option>`).join('')}</select>
-    <button class="btn" data-action="month-step" data-dir="1" ${idx >= months.length - 1 ? 'disabled' : ''} aria-label="Next month">›</button>
-  </div>
+  ${nav}
   ${v.moneyIn || v.spending || v.invested ? `<div class="card hero monthly-hero">
     <div class="label">Spent in ${L.monthLabel(m, true)}</div><div class="big">${money(v.spending)}</div>
-    ${before.spending ? `<div class="muted small">${money(Math.abs(v.spending - before.spending))} ${v.spending > before.spending ? 'more' : 'less'} than ${L.monthLabel(L.prevMonth(m))}</div>` : ''}
+    ${pc ? `<div class="muted small">${pc.lastByNow ? `${money(Math.abs(pc.soFar - pc.lastByNow))} ${pc.soFar > pc.lastByNow ? 'more' : 'less'} than by the ${ordinal(pc.day)} last month` : ''}${pc.projected > pc.soFar * 1.02 ? `${pc.lastByNow ? '. ' : ''}Heading for about ${money(Math.round(pc.projected / 100) * 100)}` : ''}</div>` : before.spending ? `<div class="muted small">${money(Math.abs(v.spending - before.spending))} ${v.spending > before.spending ? 'more' : 'less'} than ${L.monthLabel(L.prevMonth(m))}</div>` : ''}
     <div class="hero-row"><div><small>Came in</small><b>${money(v.moneyIn)}</b></div><div><small>Invested</small><b>${money(v.invested)}</b></div><div><small>Left over</small><b class="${signCls(left)}">${money(left)}</b></div></div></div>`
     : `<div class="card"><h2>Nothing recorded for ${L.monthLabel(m, true)}</h2><p class="muted">Add a spend, paste your bank SMS, or pick a statement.</p><a class="btn primary big" href="#add">＋ Add</a></div>`}
+  ${accts.length > 1 ? `<div class="card"><h2>By statement</h2><ul class="bars">${accts.map((a) => `<li><button class="barbtn" data-action="acct-pick" data-key="${a.key}"><span class="bar-head"><span>${esc(a.name)} <small class="muted">${plural(a.count, 'transaction')}</small></span><b>${money(a.spending)}</b></span>${meter(a.spending / Math.max(1, accts[0].spending))}</button></li>`).join('')}</ul></div>` : ''}
+  ${loose.groups.length && loose.total >= 200 ? `<div class="card"><h2>What were these for?</h2><p class="small muted">${money(loose.total)} of payments has no category yet${loose.share >= 0.01 ? `, ${pct(loose.share * 100, 0)} of your spending` : ''}. Choose once and the app remembers.</p>
+    <ul class="list">${loose.groups.map((g) => `<li><div class="grow"><b>${esc(g.name)}</b><div class="muted small">${money(g.total)}${g.count > 1 ? ` in ${g.count} payments` : ''}</div></div><select data-sortcat="${g.id}" aria-label="Category for ${esc(g.name)}"><option value="">Choose</option>${M.SPEND_CATS.concat(['Investments', 'Own transfer']).filter((c) => !['Transfers & UPI', 'Cash withdrawals'].includes(c)).map((c) => `<option>${esc(c)}</option>`).join('')}</select></li>`).join('')}</ul>${loose.more ? `<p class="small muted">${loose.more} more after these.</p>` : ''}</div>` : ''}
   ${cats.length ? `<div class="card"><div class="row-between"><h2>Where it went</h2><button class="btn small" data-action="set-limits">${limits.length ? 'Edit limits' : 'Set limits'}</button></div>
     ${limits.length ? `<div class="small ${limSpent > limTotal ? 'neg' : 'muted'}">${limSpent > limTotal ? `${money(limSpent - limTotal)} over` : `${money(limTotal - limSpent)} left of`} your ${money(limTotal)} limits</div>` : ''}
     <ul class="bars">${cats.map(([k, x]) => { const lim = +state.budgets[k] || 0; const f = lim ? x / lim : x / max; return `<li><button class="barbtn" data-action="cat-filter" data-cat="${esc(k)}" aria-pressed="${state._cat === k}"><span class="bar-head"><span>${esc(k)}</span><b>${money(x)}${lim ? `<small class="muted"> of ${money(lim)}</small>` : ''}</b></span>${meter(f, '', lim && f > 1 ? 'bad' : lim && f > 0.8 ? 'warn' : '')}${lim && f > 1 ? `<small class="neg">Over by ${money(x - lim)}</small>` : ''}</button></li>`; }).join('')}</ul></div>` : ''}
@@ -1023,6 +1104,7 @@ pages.privacy = () => {
     ${row('wallet', 'Only in this browser, on this phone', `${kb} KB: ${plural(state.holdings.length, 'holding')}, ${plural(state.txns.length, 'transaction')}, ${plural(state.cards.length, 'card')}. There is no account and no server.`)}
     ${row('file-text', 'Statements are opened here', 'The PDF is read on the phone and not kept. PAN, address, email and phone number are not saved.')}
     ${row('shield-check', 'Connections to other sites are blocked', 'The page tells your browser to refuse any connection except to the site it loads from. Only the app itself and the public price list come from there.')}
+    ${state.settings.notifications ? row('bell', 'App alerts', 'To show alerts in the background, the days something is due are kept outside the PIN lock. No names or amounts, only words like "Card bill due 5 Jan".') : ''}
     ${row('trending-up', 'Your funds stay private too', 'The app downloads prices for every fund in India and picks yours on the phone.')}</ul></section>
   <section class="card"><h2>PIN lock ${Vault.isOpen() ? '<span class="pill ok">On</span>' : '<span class="pill">Off</span>'}</h2>${lockCard()}</section>
   <section class="card"><h2>What to look after</h2><ul class="list">
@@ -1218,8 +1300,7 @@ pages.settings = () => {
     <div class="small ${Object.values(p.targetAllocation).reduce((a, b) => a + (+b || 0), 0) === 100 ? 'muted' : 'neg'}">Total: ${Object.values(p.targetAllocation).reduce((a, b) => a + (+b || 0), 0)}% (should be 100%)</div></div>
   <div class="card"><h2>Trading rules</h2><label class="field"><span>One rule per line</span><textarea data-rules>${esc(p.tradingRules.join('\n'))}</textarea></label></div>
   <div class="card"><h2>Reminders</h2><div class="form-grid"><label class="field"><span>Warn me this many days ahead</span><input type="number" data-setting="remindDaysAhead" value="${esc(state.settings.remindDaysAhead)}"></label></div>
-    <div class="toolbar"><button class="btn" data-action="enable-notify">${state.settings.notifications ? 'Browser alerts are on' : 'Turn on browser alerts'}</button><button class="btn" data-action="export-ics">Export calendar (.ics)</button></div>
-    <p class="small muted">Browser alerts fire when Wealth OS is open. For alerts on your phone even when it's closed, import the .ics into Google Calendar.</p></div>
+    <a class="btn" href="#sips">Set up alerts</a></div>
   <div class="card"><h2>PIN lock</h2>${lockCard()}</div>
   <div class="card"><h2>Statement passwords</h2>
     <p class="small muted">${savedPasswords().length ? `${plural(savedPasswords().length, 'password')} remembered on this phone so your statements open without asking. They are not included in backups.` : 'None remembered. When you open a protected statement you can choose to remember the password that works, on this phone only.'}</p>
@@ -1259,6 +1340,12 @@ const sipFields = () => [
   { key: 'stepUpPct', label: 'Yearly step-up %', type: 'number', default: 10 },
   { key: 'holdingId', label: 'Logs into holding', type: 'select', options: { '': '— none —', ...Object.fromEntries(state.holdings.map((h) => [h.id, h.name])) } },
   { key: 'active', label: 'Active', type: 'checkbox', default: true },
+];
+const reminderFields = (r) => [
+  { key: 'name', label: 'What', required: true, wide: true, placeholder: 'Rent, electricity bill, renew insurance' },
+  { key: 'date', label: 'Due on', type: 'date', required: true, default: todayIso() },
+  { key: 'every', label: 'Repeats', type: 'select', options: { 0: 'Just once', 1: 'Every month', 2: 'Every 2 months', 3: 'Every 3 months', 6: 'Every 6 months', 12: 'Every year' } },
+  { key: 'amount', label: 'Amount (optional)', type: 'number' },
 ];
 const goalFields = () => [
   { key: 'name', label: 'Goal', required: true, wide: true },
@@ -1302,7 +1389,7 @@ async function crud(coll, fieldsFn, title, id, prefill = {}) {
   const existing = id ? state[coll].find((x) => x.id === id) : null;
   const vals = await openForm(`${existing ? 'Edit' : 'Add'} ${title}`, fieldsFn(existing), existing || prefill);
   if (!vals) return null;
-  if (existing) Object.assign(existing, vals);
+  if (existing) { if (coll === 'reminders' && vals.date !== existing.date) existing.start = ''; Object.assign(existing, vals); }
   else state[coll].push({ id: uid(), ...prefill, ...vals });
   persist(); render();
   return existing || state[coll][state[coll].length - 1];
@@ -1384,14 +1471,24 @@ async function mfSearch() {
 }
 
 // ---------- reminders ----------
-function notifyIfDue() {
+async function notifyIfDue() {
   if (!state.settings.notifications || !('Notification' in window) || Notification.permission !== 'granted') return;
   const key = 'wealth-os:notified';
   if (localStorage.getItem(key) === todayIso()) return;
   const due = upcoming(state, +state.settings.remindDaysAhead || 3);
   if (!due.length) return;
-  new Notification('Wealth OS reminders', { body: due.map((u) => `${u.title} — ${u.inDays <= 0 ? 'today/overdue' : `in ${u.inDays}d`}`).join('\n') });
-  localStorage.setItem(key, todayIso());
+  // Android only allows alerts through the service worker. Amounts stay out of it: it can show on a locked screen.
+  try {
+    const reg = await navigator.serviceWorker?.ready;
+    if (!reg) return;
+    await reg.showNotification('Wealth OS', { body: due.map((u) => `${u.title}: ${inDaysWords(u.inDays)}`).join('\n'), tag: 'due', icon: 'icons/icon-192.png' });
+    localStorage.setItem(key, todayIso());
+  } catch (e) { console.warn('Alert not shown', e); }
+}
+/** Ask Chrome to wake the installed app about once a day for due reminders; it may say no. */
+async function wakeForReminders() {
+  if (!state.settings.notifications) return;
+  try { await R.publish(state, true); const reg = await navigator.serviceWorker?.ready; await reg?.periodicSync?.register('remind', { minInterval: 12 * 3600e3 }); } catch { /* not installed, or not allowed */ }
 }
 
 async function markSipPaid(id) {
@@ -1759,15 +1856,21 @@ const SAVE_SETUP = {
 const actions = {
   'toggle-nav': () => $('#nav').classList.toggle('open'),
   'load-demo': () => { if (state.holdings.length && !confirm('Replace your current data with demo data?')) return; state = Store.demoState(); persist(); render(); toast('Demo data loaded. Erase it from Settings when you are ready.'); },
-  reset: () => { if (!confirm('Erase all Wealth OS data in this browser? Export a backup first if you need it.')) return; state = Store.emptyState(); Vault.erase(); render(); toast('Everything is erased.'); },
+  reset: () => { if (!confirm('Erase all Wealth OS data in this browser? Export a backup first if you need it.')) return; state = Store.emptyState(); Vault.erase(); R.publish(state, false).catch(() => {}); render(); toast('Everything is erased.'); },
   'export-json': () => Store.download(Store.exportJson(state), `wealth-os-backup-${todayIso()}.json`),
-  'export-ics': () => { if (!state.sips.length && !state.cards.length) return toast('Add SIPs or cards first.'); Store.download(Store.buildIcs(state), 'wealth-os-reminders.ics'); toast('Calendar file downloaded — import it into your calendar app.'); },
+  'export-ics': () => {
+    if (!R.plan(state).length) return toast('Nothing to remind you about yet. Add a SIP, card or reminder first.');
+    Store.download(new Blob([R.buildIcs(state, today(), !!state.settings.calNames)], { type: 'text/calendar' }), 'wealth-os-reminders.ics');
+    state.settings.calendar = { on: todayIso(), sig: R.signature(state) };
+    persist(); render(); toast('Downloaded. Open the file and tap Add all.');
+  },
   'enable-notify': async () => {
     if (!('Notification' in window)) return toast('This browser does not support notifications. Use the calendar export.');
+    if (state.settings.notifications) { state.settings.notifications = false; await R.publish(state, false).catch(() => {}); persist(); render(); return toast('App alerts are off.'); }
     const perm = await Notification.requestPermission();
     state.settings.notifications = perm === 'granted';
-    persist(); render(); notifyIfDue();
-    toast(perm === 'granted' ? 'Alerts on while Wealth OS is open.' : 'Permission denied — use the calendar export instead.');
+    persist(); render(); notifyIfDue(); wakeForReminders();
+    toast(perm === 'granted' ? 'App alerts are on.' : 'Permission denied — use the calendar export instead.');
   },
   'refresh-navs': () => refreshNavs(false),
   'mf-search': mfSearch,
@@ -1781,7 +1884,7 @@ const actions = {
   'edit-holding': async (el) => {
     const was = +state.holdings.find((x) => x.id === el.dataset.id)?.invested || 0;
     const h = await crud('holdings', holdingFields, 'holding', el.dataset.id);
-    if (h && +h.invested > 0 && +h.invested !== was) h.costUnknown = false; // the cost has now been given
+    if (h && +h.invested > 0 && +h.invested !== was) { h.costUnknown = false; if (h.type === 'epf' && h.ledger?.length) { h.typedGain = { amount: Math.max(0, holdingValue(h) - h.invested), date: todayIso() }; } } // the cost has now been given
     if (h) afterHoldingSave(h);
   },
   'del-holding': (el) => remove('holdings', el.dataset.id, 'holding'),
@@ -1792,12 +1895,13 @@ const actions = {
     h.txns.push({ date: v.date, amount: +v.amount, units: +v.units || 0 });
     h.invested = (+h.invested || 0) + +v.amount;
     if (+v.units) h.units = (+h.units || 0) + +v.units; else if (!(+h.units > 0)) h.value = (+h.value || 0) + +v.amount;
+    if (!(+h.units > 0)) h.updatedAt = todayIso();
     persist(); render();
   },
   'add-liab': () => crud('liabilities', loanFields, 'loan', null, { updatedAt: todayIso() }),
   'edit-liab': (el) => crud('liabilities', loanFields, 'loan', el.dataset.id),
   'del-liab': (el) => remove('liabilities', el.dataset.id, 'loan'),
-  'add-sip': () => crud('sips', sipFields, 'SIP', null, { active: true, lastPaid: null }),
+  'add-sip': () => crud('sips', sipFields, 'SIP', null, { active: true, lastPaid: null, since: todayIso() }),
   'edit-sip': (el) => crud('sips', sipFields, 'SIP', el.dataset.id),
   'del-sip': (el) => remove('sips', el.dataset.id, 'SIP'),
   'sip-paid': (el) => markSipPaid(el.dataset.id),
@@ -1807,7 +1911,7 @@ const actions = {
   'add-card': () => crud('cards', cardFields, 'card'),
   'edit-card': (el) => crud('cards', cardFields, 'card', el.dataset.id),
   'del-card': (el) => remove('cards', el.dataset.id, 'card'),
-  'card-paid': (el) => { const c = state.cards.find((x) => x.id === el.dataset.id); if (!c) return; c.outstanding = 0; c.revolving = false; persist(); render(); toast(`${c.name} marked paid in full.`); },
+  'card-paid': (el) => { const c = state.cards.find((x) => x.id === el.dataset.id); if (!c) return; c.outstanding = 0; c.revolving = false; if (c.lastBill) c.lastBill.settled = todayIso(); persist(); render(); toast(`${c.name} marked paid in full.`); },
   'add-trade': () => crud('trades', tradeFields, 'trade'),
   'edit-trade': (el) => crud('trades', tradeFields, 'trade', el.dataset.id),
   'del-trade': (el) => remove('trades', el.dataset.id, 'trade'),
@@ -1829,11 +1933,33 @@ const actions = {
     const h = state.holdings.find((x) => x.id === el.dataset.id);
     const v = await openForm(`Premium paid: ${h.name}`, [{ key: 'date', label: 'Paid on', type: 'date' }, { key: 'amount', label: 'Amount', type: 'number' }], { date: todayIso(), amount: h.premium || '' }, { okLabel: 'Record' });
     if (!v) return;
-    h.txns.push({ date: v.date, amount: +v.amount, units: 0 });
-    h.invested = (+h.invested || 0) + +v.amount;
-    if (h.premiumDue) { const d = F.parseDate(h.premiumDue); d.setMonth(d.getMonth() + (+h.premiumFreq || 12)); h.premiumDue = F.isoDate(d); }
+    A.recordPremium(h, v.date, +v.amount);
     persist(); render(); toast('Premium recorded. Update the fund value when the next statement arrives.');
   },
+  'emi-paid': (el) => {
+    const l = state.liabilities.find((x) => x.id === el.dataset.id); if (!l) return;
+    const u = upcoming(state, 40).find((x) => x.kind === 'emi' && x.ref === l);
+    l.lastPaid = F.isoDate(u?.date || today()).slice(0, 7);
+    if (+l.emi && +l.rate) l.outstanding = Math.max(0, Math.round(l.outstanding * (1 + l.rate / 1200) - l.emi));
+    persist(); render(); toast('EMI ticked off.');
+  },
+  'rem-add': async () => { const r = await crud('reminders', reminderFields, 'reminder', null, { every: '0' }); if (r) toast('Reminder set.'); },
+  'rem-edit': (el) => crud('reminders', reminderFields, 'reminder', el.dataset.id),
+  'rem-del': (el) => remove('reminders', el.dataset.id, 'reminder'),
+  'rem-done': (el) => {
+    const r = state.reminders.find((x) => x.id === el.dataset.id); if (!r) return;
+    if (+r.every) { const from = r.start || r.date; r.start = from; for (let i = 1; i < 600; i++) { const d = R.addMonths(from, +r.every * i); if (d > r.date && d > todayIso()) { r.date = d; break; } } }
+    else state.reminders = state.reminders.filter((x) => x !== r);
+    persist(); render(); toast(+r.every ? `Done. Next on ${fmtDate(r.date)}.` : 'Done.');
+  },
+  'rem-from': (el) => {
+    const r = A.recurring(state).find((x) => x.key === el.dataset.id); if (!r) return;
+    state.reminders.push({ id: uid(), name: r.name, amount: r.amount, date: F.isoDate(F.nextMonthlyOccurrence(r.day, today())), every: '1' });
+    persist(); render(); toast(`You'll be reminded on day ${r.day} each month.`);
+  },
+  trends: () => { state._view = 'trends'; location.hash = '#monthly'; },
+  'money-view': (el) => { state._view = el.dataset.view; render(); },
+  'acct-pick': (el) => { state._acct = state._acct === el.dataset.key ? '' : el.dataset.key; state._cat = ''; state._allTxns = false; render(); scrollTo(0, 0); },
   'modal-delete': () => $('#modal').close('delete'),
   'set-pin': () => setPin(),
   'remove-pin': () => removePin(),
@@ -1929,7 +2055,7 @@ const actions = {
 function afterHoldingSave(h) {
   if (!Array.isArray(h.txns)) h.txns = [];
   h.updatedAt = todayIso();
-  if (!h.txns.length && +h.invested > 0) h.txns.push({ date: h.startDate || todayIso(), amount: +h.invested, units: +h.units || 0 });
+  if (!h.txns.length && +h.invested > 0 && h.startDate && h.type !== 'cash' && !h.ledger?.length) h.txns.push({ date: h.startDate, amount: +h.invested, units: +h.units || 0 });
   if (HOLDING_TYPES[h.type] && !h.assetClass) h.assetClass = HOLDING_TYPES[h.type].cls;
   persist(); render();
 }
@@ -1958,6 +2084,8 @@ document.addEventListener('change', (e) => {
   if (t.dataset.profile) { const k = t.dataset.profile; state.profile[k] = t.type === 'number' ? +t.value : t.value; persist(); render(); }
   else if (t.dataset.alloc) { state.profile.targetAllocation[t.dataset.alloc] = +t.value; persist(); render(); }
   else if (t.dataset.rules !== undefined && t.matches('[data-rules]')) { state.profile.tradingRules = t.value.split('\n').map((x) => x.trim()).filter(Boolean); persist(); }
+  else if (t.matches('[data-calnames]')) { state.settings.calNames = t.checked; persist(); }
+  else if (t.matches('[data-sortcat]') && t.value) { const n = M.setCategory(state, t.dataset.sortcat, t.value, true); persist(); render(); toast(`${plural(n, 'payment')} sorted. New ones will follow.`); }
   else if (t.dataset.setting) { state.settings[t.dataset.setting] = +t.value; persist(); }
   else if (t.matches('[data-import]')) {
     const file = t.files[0];
@@ -2004,6 +2132,7 @@ addEventListener('hashchange', () => { hideTip(); $('#nav').classList.remove('op
 Vault.whenFails((e) => alert(`Your last change was not saved: ${e.message}`));
 autoLock(() => +state.settings.lockAfter || 5);
 render();
+wakeForReminders();
 openShared().catch((e) => console.warn('Shared files could not be opened', e));
 notifyIfDue();
 // fund prices refresh by themselves once a day when the app is opened online

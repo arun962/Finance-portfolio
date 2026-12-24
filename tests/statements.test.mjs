@@ -52,6 +52,13 @@ test('EPF passbook', async () => {
   assert.equal(Object.keys(r.months).length, 7);
 });
 
+test('EPF passbook of a finished year: interest is found, dated 31 March, and kept apart from contributions', async () => {
+  const r = await read('epf-passbook-2025.pdf');
+  assert.equal(r.kind, 'epf'); assert.equal(r.summary.balance, 320000); assert.equal(r.summary.interest, 30000); assert.equal(r.interestUpto, '2026-03-31');
+  assert.deepEqual([r.months['2026-03'].added, r.months['2026-03'].interest, r.months['2026-03'].end, r.months['2025-05'].end], [16250, 30000, 320000, 257500]);
+  assert.equal((await read('epf-passbook.pdf')).interestUpto, '2026-03-31');
+});
+
 test('NPS statement', async () => {
   const r = await read('nps-statement.pdf');
   assert.equal(r.kind, 'nps');

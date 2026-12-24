@@ -25,6 +25,8 @@ export function summary(state) {
   // Money sitting in a bank account is not an investment, and a holding without a known cost has no known gain.
   const costed = state.holdings.filter(hasCost);
   const invested = costed.reduce((s, h) => s + +h.invested, 0);
+  const cashKeys = new Set(state.holdings.filter((h) => h.type === 'cash').map((h) => `h:${h.id}`));
+  const bankInterest = (state.txns || []).reduce((s, t) => s + (t.cat === 'Interest' && t.amount > 0 && cashKeys.has(t.acct) ? t.amount : 0), 0);
   const loans = state.liabilities.reduce((s, l) => s + (+l.outstanding || 0), 0);
   const cardDebt = state.cards.reduce((s, c) => s + (+c.outstanding || 0), 0);
   const byClass = Object.fromEntries(Object.keys(ASSET_CLASSES).map((k) => [k, 0]));
@@ -49,6 +51,7 @@ export function summary(state) {
     liabilities: loans + cardDebt,
     netWorth: assets - loans - cardDebt,
     gain: costed.reduce((s, h) => s + holdingValue(h), 0) - invested,
+    bankInterest, // paid into your savings accounts, on top of the gain
     byClass,
     portfolioXirr: allCfs.length > 1 ? xirr(allCfs) : NaN,
     sipMonthly,
@@ -70,7 +73,7 @@ export function upcoming(state, days = 7, today = new Date()) {
   for (const s of state.sips.filter((x) => x.active !== false)) {
     const thisMonth = clampedDate(today.getFullYear(), today.getMonth(), +s.day);
     const age = daysBetween(thisMonth, today); // >0: this month's date has passed
-    if (age > 0 && age <= 10 && s.lastPaid !== ym) {
+    if (age > 0 && age <= 10 && s.lastPaid !== ym && !(s.since && isoDate(thisMonth) < s.since)) {
       out.push({ kind: 'sip-overdue', ref: s, date: thisMonth, inDays: -age, title: `Confirm SIP ${s.name} went through`, amount: +s.amount });
       continue;
     }
@@ -87,10 +90,21 @@ export function upcoming(state, days = 7, today = new Date()) {
     const inDays = daysBetween(today, d);
     if (inDays <= days) out.push({ kind: 'card', ref: c, date: d, inDays, title: `Pay ${c.name} in full`, amount: +c.outstanding });
   }
+  for (const l of state.liabilities) {
+    if (!l.emiDay || !(+l.outstanding > 0)) continue;
+    const thisMonth = clampedDate(today.getFullYear(), today.getMonth(), +l.emiDay), age = daysBetween(thisMonth, today);
+    const late = age > 0 && age <= 10 && l.lastPaid !== ym && !(l.since && isoDate(thisMonth) < l.since), d = late ? thisMonth : nextMonthlyOccurrence(+l.emiDay, today), inDays = daysBetween(today, d);
+    if (inDays <= days && l.lastPaid !== isoDate(d).slice(0, 7)) out.push({ kind: 'emi', ref: l, date: d, inDays, title: `EMI: ${l.name}`, amount: +l.emi || 0 });
+  }
+  for (const r of state.reminders || []) {
+    if (!r.date) continue;
+    const inDays = daysBetween(today, r.date);
+    if (inDays <= days) out.push({ kind: 'custom', ref: r, date: parseDate(r.date), inDays, title: r.name, amount: +r.amount || 0 });
+  }
   for (const h of state.holdings) {
     if (h.premiumDue) {
       const inDays = daysBetween(today, h.premiumDue);
-      if (inDays >= -15 && inDays <= Math.max(days, 15)) out.push({ kind: 'premium', ref: h, date: parseDate(h.premiumDue), inDays, title: `Premium: ${h.name}`, amount: +h.premium || 0 });
+      if (inDays >= -30 && inDays <= Math.max(days, 15)) out.push({ kind: 'premium', ref: h, date: parseDate(h.premiumDue), inDays, title: `Premium: ${h.name}`, amount: +h.premium || 0 });
     }
     if (h.maturityDate) {
       const inDays = daysBetween(today, h.maturityDate);

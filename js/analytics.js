@@ -1,0 +1,130 @@
+// What the saved records say: spending per account or card bill, trends, regular payments, and what money earned
+// (market gain, EPF interest, bank interest). Pure functions (tested); nothing here changes the records.
+import { flowsFrom, payee } from './money.js';
+import { accounts, ensureLedger, monthView, prevMonth, ledgerMonths } from './ledger.js';
+import { holdingValue, hasCost } from './insights.js';
+import { recurring } from './audit.js';
+
+const r2 = (n) => Math.round(n * 100) / 100;
+const nextMonth = (m) => { const [y, k] = m.split('-').map(Number); return k === 12 ? `${y + 1}-01` : `${y}-${String(k + 1).padStart(2, '0')}`; };
+const lastDay = (m) => { const [y, k] = m.split('-').map(Number); return new Date(y, k, 0).getDate(); };
+const onDay = (m, d) => `${m}-${String(Math.min(+d || 1, lastDay(m))).padStart(2, '0')}`;
+const dayAfter = (iso) => { const [y, m, d] = iso.split('-').map(Number), t = new Date(y, m - 1, d + 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
+const daysApart = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
+
+/** '2026-12-24' -> '2026-04-01', the first day of that Indian financial year. */
+export const fyStart = (iso) => { const y = +iso.slice(0, 4), m = +iso.slice(5, 7); return `${m >= 4 ? y : y - 1}-04-01`; };
+export const fyLabel = (iso) => { const y = +fyStart(iso).slice(0, 4); return `${y}-${String(y + 1).slice(2)}`; };
+
+// ---------- spending by account ----------
+/** The days one card bill covers, or null when no bill is saved for that month. */
+export function billCycle(state, c, m) {
+  const M = ensureLedger(state).months, e = M[m]?.[`c:${c.id}`], before = M[prevMonth(m)]?.[`c:${c.id}`];
+  if (e?.bill == null) return null;
+  const to = e.stmtDate || onDay(m, c.statementDay);
+  return { from: dayAfter(before?.stmtDate || onDay(prevMonth(m), +to.slice(8) >= lastDay(m) ? 31 : +to.slice(8))), to, bill: e.bill, dueDate: e.dueDate || '' };
+}
+
+/** One account's own statement for a month: a card's bill period, or the calendar month. */
+export function accountView(state, key, m) {
+  const card = key.startsWith('c:') && state.cards.find((c) => `c:${c.id}` === key);
+  const cycle = card ? billCycle(state, card, m) : null;
+  const list = state.txns.filter((t) => t.acct === key && (cycle ? t.date >= cycle.from && t.date <= cycle.to : t.date.startsWith(m)));
+  const f = flowsFrom(list), spending = Object.values(f.spendCats).reduce((a, x) => a + x, 0);
+  return { key, cycle, list, ...f, spending, spendCats: Object.entries(f.spendCats).filter(([, x]) => x > 0).sort((a, b) => b[1] - a[1]) };
+}
+
+/** Every account used in a month: spent, received and number of transactions, biggest spender first. */
+export function byAccount(state, m) {
+  const names = Object.fromEntries(accounts(state).map((a) => [a.key, a]));
+  return [...new Set(state.txns.filter((t) => t.date.startsWith(m)).map((t) => t.acct))].map((key) => {
+    const list = state.txns.filter((t) => t.acct === key && t.date.startsWith(m)), f = flowsFrom(list);
+    return { key, name: key === 'cash' ? 'Cash' : names[key]?.name || 'Removed account', type: key === 'cash' ? 'cash' : names[key]?.type === 'card' ? 'card' : 'bank', count: list.length, spending: r2(Object.values(f.spendCats).reduce((a, x) => a + x, 0)), moneyIn: r2(f.moneyIn) };
+  }).sort((a, b) => b.spending - a.spending);
+}
+
+// ---------- pace and trends ----------
+const spentIn = (state, m, from, to) => Object.values(flowsFrom(state.txns.filter((t) => t.date >= onDay(m, from) && t.date <= onDay(m, to) && t.date.startsWith(m))).spendCats).reduce((a, x) => a + x, 0);
+const hasTxns = (state, m) => state.txns.some((t) => t.date.startsWith(m));
+
+/** The running month against the same days of last month, and where it is heading. */
+export function pace(state, today) {
+  const m = today.slice(0, 7), prev = prevMonth(m), latest = state.txns.map((t) => t.date).filter((d) => d <= today && d.startsWith(m)).sort().pop();
+  if (!latest) return null;
+  const day = +latest.slice(8), soFar = spentIn(state, m, 1, day);
+  const out = { month: m, day, soFar, lastByNow: hasTxns(state, prev) ? spentIn(state, prev, 1, day) : null, projected: null };
+  const past = [prev, prevMonth(prev), prevMonth(prevMonth(prev))].filter((x) => hasTxns(state, x));
+  // the rest of the month is taken from how your recent months ended, so rent on the 1st is not multiplied by 30
+  if (day >= 5 && day < lastDay(m) && past.length) out.projected = soFar + past.reduce((a, x) => a + spentIn(state, x, day + 1, 31), 0) / past.length;
+  return out;
+}
+
+/** Spending per category for the last n months that have any, with this month's usual level. */
+export function categoryTrend(state, today, n = 6) {
+  const months = ledgerMonths(state, today).filter((m) => m <= today.slice(0, 7) && monthView(state, m).spending > 0).slice(-n);
+  const views = months.map((m) => Object.fromEntries(monthView(state, m).spendCats)), last = views.length - 1;
+  const cats = [...new Set(views.flatMap((v) => Object.keys(v)))].map((cat) => {
+    const by = views.map((v) => v[cat] || 0), before = by.slice(0, last), usual = before.length ? before.reduce((a, x) => a + x, 0) / before.length : null;
+    return { cat, by, total: by.reduce((a, x) => a + x, 0), usual, change: usual == null ? null : by[last] - usual };
+  }).sort((a, b) => b.total - a.total);
+  return { months, cats };
+}
+
+/** Who gets most of your money over the last few months. */
+export function topPayees(state, months, n = 8) {
+  const by = {};
+  for (const t of state.txns) if (t.amount < 0 && months.includes(t.date.slice(0, 7)) && !['Investments', 'Card payments', 'Own transfer', 'Cash withdrawals'].includes(t.cat)) { const k = payee(t.desc), x = (by[k] ||= { name: k, total: 0, count: 0, cat: t.cat }); x.total -= t.amount; x.count++; }
+  return Object.values(by).sort((a, b) => b.total - a.total).slice(0, n);
+}
+
+/** Payments the app could not place, grouped by payee, so one tap sorts all of them. */
+export function unsorted(state, m, n = 6) {
+  const loose = ['Transfers & UPI', 'Other'], by = {};
+  const list = state.txns.filter((t) => t.amount < 0 && t.date.startsWith(m)), all = Object.values(flowsFrom(list).spendCats).reduce((a, x) => a + x, 0);
+  let total = 0;
+  for (const t of list) if (loose.includes(t.cat) && !t.sorted) { const k = payee(t.desc), x = (by[k] ||= { name: k, id: t.id, total: 0, count: 0 }); x.total -= t.amount; x.count++; total -= t.amount; }
+  const groups = Object.values(by).sort((a, b) => b.total - a.total);
+  return { groups: groups.slice(0, n), more: Math.max(0, groups.length - n), total, share: all ? total / all : 0 };
+}
+
+/** Monthly payments that are still running (seen in the last month its account has statements for). */
+export function regular(state, today) {
+  const varies = ['Food & dining', 'Groceries', 'Shopping', 'Travel & fuel', 'Transfers & UPI', 'Other']; // a habit, not a bill, unless it is the same amount for 3 months
+  return recurring(state).filter((r) => {
+    if (varies.includes(r.cat) && (r.list.length < 3 || r.list.some((t) => Math.abs(-t.amount - r.amount) > 1))) return false;
+    const last = r.list[r.list.length - 1].date, seen = state.txns.filter((t) => t.acct === r.acct && t.src === 'stmt').map((t) => t.date).sort().pop() || last;
+    return daysApart(last, seen) <= 40 && daysApart(last, today) <= 75;
+  }).sort((a, b) => b.amount - a.amount);
+}
+
+// ---------- what money earned ----------
+/** EPF interest building up since the last credit. EPFO works it out on each month's opening balance and credits it yearly. */
+export function epfAccruing(h, today, rate = +h.rate || 8.25) {
+  if (!h.interestUpto || !(holdingValue(h) > 0)) return null;
+  const now = today.slice(0, 7), rows = h.ledger || [], sign = (c) => (c.type === 'out' ? -c.amount : c.amount);
+  const at = (m) => holdingValue(h) - rows.filter((c) => c.date.slice(0, 7) > m).reduce((a, c) => a + sign(c), 0);
+  let sum = 0, months = 0;
+  for (let m = nextMonth(h.interestUpto.slice(0, 7)); m < now && months < 24; m = nextMonth(m), months++) sum += (at(prevMonth(m)) * rate) / 1200;
+  return months ? { amount: Math.round(sum), months, rate, since: nextMonth(h.interestUpto.slice(0, 7)) } : null;
+}
+
+/** Interest and gains, split by where they came from. EPF interest still to be credited is an estimate and kept out of the total. */
+export function earnings(state, today) {
+  const from = fyStart(today), bank = [], epf = [], other = { market: 0, deposits: 0 };
+  let market = false, deposits = false;
+  for (const h of state.holdings) {
+    const v = holdingValue(h);
+    if (h.type === 'cash') {
+      const rows = state.txns.filter((t) => t.acct === `h:${h.id}` && t.cat === 'Interest' && t.amount > 0);
+      if (state.txns.some((t) => t.acct === `h:${h.id}`)) bank.push({ name: h.name, total: r2(rows.reduce((a, t) => a + t.amount, 0)), fy: r2(rows.filter((t) => t.date >= from).reduce((a, t) => a + t.amount, 0)), last: rows.map((t) => t.date).sort().pop() || '' });
+    } else if (h.type === 'epf') {
+      const credits = (h.ledger || []).filter((c) => c.type === 'interest');
+      epf.push({ name: h.name, gain: hasCost(h) ? r2(v - h.invested) : 0, credits, known: !!h.ledger?.length || (hasCost(h) && v !== +h.invested), accruing: epfAccruing(h, today) });
+    } else if (hasCost(h)) {
+      if (['fd', 'rd', 'ppf', 'bond'].includes(h.type)) { other.deposits += v - h.invested; deposits = true; } else { other.market += v - h.invested; market = true; }
+    }
+  }
+  const sum = (a, k) => r2(a.reduce((x, y) => x + y[k], 0));
+  return { bank, epf, market: market ? r2(other.market) : null, deposits: deposits ? r2(other.deposits) : null, bankTotal: sum(bank, 'total'), bankFy: sum(bank, 'fy'), epfTotal: sum(epf, 'gain'), fy: fyLabel(today),
+    total: r2(other.market + other.deposits + sum(bank, 'total') + sum(epf, 'gain')) };
+}

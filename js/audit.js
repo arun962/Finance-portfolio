@@ -1,6 +1,7 @@
 // The app checks your records so you don't have to. Everything here works from transactions already saved;
 // nothing is typed. Findings are only raised when the data covers the days they are about.
 import { payee, billStatus } from './money.js';
+import { addMonths } from './remind.js';
 import { NOT_SPENDING } from './statements.js';
 import { accounts, ensureLedger, monthView, prevMonth, monthLabel } from './ledger.js';
 
@@ -50,15 +51,48 @@ export function learn(state, today) {
     const income = median(views.map((v) => v.moneyIn));
     if (income > 0) { p.monthlyIncome = Math.round(income); p.monthlyExpenses = Math.round(median(views.map((v) => v.spending))); p.learnt = true; }
   }
-  for (const s of state.sips) {
-    const hit = state.txns.filter((t) => t.amount < 0 && t.cat === 'Investments' && Math.abs(-t.amount - s.amount) < 1 && Math.abs(+t.date.slice(8) - s.day) <= 5).map((t) => t.date.slice(0, 7)).sort().pop();
-    if (hit && !(s.lastPaid >= hit)) s.lastPaid = hit;
+  // one payment ticks one item: two SIPs of the same amount need two debits
+  const used = new Set();
+  const paidOn = (cats, amount, day, slack = 1) => {
+    let best = null;
+    for (const t of state.txns) {
+      if (t.amount >= 0 || used.has(t) || !cats.includes(t.cat) || Math.abs(-t.amount - amount) > slack) continue;
+      const due = nearestDue(t.date, day);
+      if (Math.abs(gap(due, t.date)) <= 5 && (!best || t.date > best.t.date)) best = { t, month: due.slice(0, 7) };
+    }
+    if (best) used.add(best.t);
+    return best?.month;
+  };
+  for (const s of [...state.sips].sort((a, b) => a.day - b.day)) { const hit = paidOn(['Investments'], +s.amount, +s.day); if (hit && !(s.lastPaid >= hit)) s.lastPaid = hit; }
+  for (const l of state.liabilities) if (l.emiDay && +l.emi) { const hit = paidOn(['EMI & loans'], +l.emi, +l.emiDay); if (hit && !(l.lastPaid >= hit)) l.lastPaid = hit; }
+  for (const h of state.holdings) {
+    if (!h.premiumDue || !(+h.premium > 0)) continue;
+    const t = state.txns.find((x) => x.amount < 0 && !used.has(x) && x.cat === 'Insurance' && Math.abs(-x.amount - h.premium) <= h.premium * 0.05 && Math.abs(gap(h.premiumDue, x.date)) <= 25);
+    if (t) { used.add(t); recordPremium(h, t.date, -t.amount); }
   }
   for (const c of state.cards) {
     if (!c.dueDay && c.lastBill?.dueDate) c.dueDay = +c.lastBill.dueDate.slice(8);
     const b = billStatus(state, c);
     if (b?.state === 'paid' && !c.lastBill.settled) { c.lastBill.settled = b.date; c.outstanding = Math.max(0, (+c.outstanding || 0) - b.paid); }
   }
+}
+
+/** The due date closest to a payment, so a debit on 1 March for the 28th counts for February. */
+function nearestDue(iso, day) {
+  const [y, m] = iso.split('-').map(Number);
+  return [-1, 0, 1].map((k) => { const n = new Date(y, m - 1 + k + 1, 0); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(Math.min(day, n.getDate())).padStart(2, '0')}`; })
+    .sort((a, b) => Math.abs(gap(a, iso)) - Math.abs(gap(b, iso)))[0];
+}
+
+/** A premium has been paid: move the due date on. The policy's value rises with it until the next statement, so paying is not shown as a loss. */
+export function recordPremium(h, date, amount) {
+  const told = (h.ledger || []).some((c) => c.type === 'in' && Math.abs(gap(c.date, date)) <= 7 && Math.abs(c.amount - amount) <= amount * 0.1);
+  if (!told) {
+    (h.txns ||= []).push({ date, amount, units: 0 });
+    h.invested = (+h.invested || 0) + amount;
+    if (h.policyKind !== 'term' && +h.value > 0) h.value = +h.value + amount;
+  }
+  if (h.premiumDue) h.premiumDue = addMonths(h.premiumDue, +h.premiumFreq || 12);
 }
 
 const FEE = /\b(charges?|chrgs?|chgs?|fees?|penal(ty)?|late payment|finance ch\w*|gst|igst|cgst|sgst|interest|surcharge|min(imum)? bal\w*)\b/i;

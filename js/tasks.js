@@ -3,7 +3,8 @@
 import { accounts, monthLabel, prevMonth } from './ledger.js';
 import { audit } from './audit.js';
 import { daysBetween, isoDate } from './finance.js';
-import { upcoming, insights } from './insights.js';
+import { upcoming, insights, holdingValue } from './insights.js';
+import { signature } from './remind.js';
 
 const isManual = (h) => !(+h.units > 0 && +h.price > 0) && !(h.type === 'insurance' && h.policyKind === 'term');
 const lastTouched = (h) => h.updatedAt || h.lastImported || null;
@@ -84,6 +85,14 @@ export function statementAges(state, today = new Date()) {
 }
 
 /** Accounts whose statement for last month has not arrived yet (only ones you have given statements for before). */
+/** Money leaving in the next days against what the bank accounts hold; null when the balance is not known well enough. */
+export function cashCheck(state, today = new Date(), days = 10) {
+  const banks = state.holdings.filter((h) => h.type === 'cash' && ageDays(h.updatedAt, today) <= 35);
+  if (!banks.length) return null;
+  const items = upcoming(state, days, today).filter((u) => u.kind !== 'maturity' && u.amount > 0), need = items.reduce((a, u) => a + u.amount, 0), have = banks.reduce((a, h) => a + holdingValue(h), 0);
+  return { need, have, short: Math.max(0, need - have), items, days };
+}
+
 export function missingStatements(state, today) {
   const month = prevMonth(today.slice(0, 7)), names = [];
   for (const a of accounts(state)) {
@@ -114,8 +123,15 @@ export function todoList(state, today = new Date(), limit = 6) {
     if (u.kind.startsWith('sip')) out.push({ ...base, action: 'sip-paid', label: 'Mark paid' });
     else if (u.kind === 'card') out.push({ ...base, action: 'card-paid', label: 'Paid' });
     else if (u.kind === 'premium') out.push({ ...base, action: 'premium-paid', label: 'Paid' });
+    else if (u.kind === 'emi') out.push({ ...base, action: 'emi-paid', label: 'Paid' });
+    else if (u.kind === 'custom') out.push({ ...base, action: 'rem-done', label: 'Done' });
     else out.push({ ...base, action: 'open', tab: 'holdings', label: 'View' });
   }
+
+  const cash = cashCheck(state, today);
+  if (cash?.short > 0) out.push({ id: 'cash:short', level: 'critical', title: `Add ₹${Math.round(cash.short).toLocaleString('en-IN')} to your bank`, detail: `₹${Math.round(cash.need).toLocaleString('en-IN')} is due in the next ${cash.days} days and your accounts hold ₹${Math.round(cash.have).toLocaleString('en-IN')}.`, action: 'open', tab: 'sips', label: 'See' });
+  const cal = state.settings?.calendar;
+  if (cal && (cal.sig !== signature(state, today) || ageDays(cal.on, today) > 330)) out.push({ id: 'calendar', level: 'info', title: 'Refresh your phone calendar', detail: 'Your reminders changed since you last added them.', action: 'open', tab: 'sips', label: 'Open' });
 
   if (!state.holdings.length && !state.cards.length) {
     out.push({ id: 'setup:start', level: 'serious', title: 'Set up your accounts', detail: 'Pick what you have; we walk you through each one. About 5 minutes.', action: 'setup', label: 'Start' });

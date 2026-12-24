@@ -373,3 +373,17 @@ def sbi_life_care(c):
     t(34, y - 8, 'Investment value'); t(230, y - 8, 'SBI Life Midcap Fund'); [t(x + 3, y - 19, s) for x, s in zip(X, ('In Rs.', 'NAV', 'Units', 'Allocation %'))]; [t(x + 3, y - 30, s) for x, s in zip(X, (f'{bal * last:.5f}', f'{last}', f'{bal:.2f}', '100'))]
     print('CARE', bal, round(bal * last, 2)); t(32, y - 60, 'Transaction Code'); t(32, y - 70, 'OP - Opening Balance'); t(228, y - 70, 'PR - Risk Premium')
 pdf('sbi-life-care.pdf', sbi_life_care)
+
+# ---------- EPF passbook of a finished year: the yearly interest is printed after the contributions ----------
+def epf_year(c):
+    c.setFont('Helvetica-Bold', 11); c.drawString(40, 805, "Employees' Provident Fund Organisation - Member Passbook")
+    row(c, 790, [(40, 'Member Id / Name : KABCD12345670000012345 / TEST MEMBER', 'l')], 8)
+    row(c, 765, [(40, 'Wage Month', 'l'), (95, 'Transaction Date', 'l'), (165, 'Transaction Type', 'l'), (220, 'Particulars', 'l'), (475, 'Employee Share', 'r'), (525, 'Employer Share', 'r'), (565, 'Pension', 'r')], 7)
+    row(c, 748, [(40, 'OB Int. Updated upto 31/03/2025', 'l'), (475, '1,80,000', 'r'), (525, '45,000', 'r'), (565, '75,000', 'r')], 8)
+    y = 732
+    for wm, td in [('Mar-2025', '14-04-2025'), ('Apr-2025', '15-05-2025'), ('Jan-2026', '13-02-2026'), ('Feb-2026', '14-03-2026')]:
+        row(c, y, [(40, wm, 'l'), (95, td, 'l'), (165, 'CR', 'l'), (220, 'Cont. For Due-Month', 'l'), (380, '30,000', 'r'), (425, '15,000', 'r'), (475, '10,000', 'r'), (525, '6,250', 'r'), (565, '1,250', 'r')], 8); y -= 14
+    row(c, y - 6, [(40, 'Total Contributions for the year [ 2025 ]', 'l'), (475, '40,000', 'r'), (525, '25,000', 'r'), (565, '5,000', 'r')], 8)
+    row(c, y - 24, [(40, 'Int. Updated upto 31/03/2026', 'l'), (475, '20,000', 'r'), (525, '10,000', 'r'), (565, '0', 'r')], 8)
+    row(c, y - 42, [(40, 'Closing Balance as on 31/03/2026', 'l'), (475, '2,40,000', 'r'), (525, '80,000', 'r'), (565, '80,000', 'r')], 8)
+pdf('epf-passbook-2025.pdf', epf_year)

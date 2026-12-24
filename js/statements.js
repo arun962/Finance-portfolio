@@ -221,26 +221,30 @@ const maskSample = (pages) => (pages.some((p) => p.length || p.table) ? disguise
 
 // ---------- spending categories ----------
 export const CATEGORIES = [
-  ['Income', /salary|sal\s*cr|neft.*(pvt|ltd|limited|technolog)|interest\s*(cr|credit|paid)|int\.?pd|dividend|refund|cashback|reversal/i],
-  ['Investments', /groww|zerodha|upstox|kuvera|coin\b|mutual\s*fund|\bmf\b|sip\b|nps|pran|ppf|\brd\s|recurring|bse\s*star|nsdl|cdsl|indian\s*clearing|iccl/i],
+  ['Refunds', /refund|cashback|reversal|\breversed\b/i],
+  ['Interest', /\binterest\b|\bint\.?\s*[-:]?\s*(cr|credit(ed)?|pd|paid|earned)\b|\bsb\s*int\b|\bsbint\b/i],
+  ['Income', /salary|sal\s*cr|neft.*(pvt|ltd|limited|technolog)|dividend/i],
+  ['Entertainment', /netflix|hotstar|prime\s*video|spotify|youtube|bookmyshow|\bpvr\b|\binox\b|sony\s*liv|zee5/i],
+  ['Investments', /groww|zerodha|upstox|kuvera|\bcoin\b|mutual\s*fund|\bmf\b|\bsip\b|\bnps\b|\bpran\b|\bppf\b|\brd\s|recurring\s*dep|bse\s*star|\bnsdl\b|\bcdsl\b|indian\s*clearing|\biccl\b/i],
   ['Card payments', /sbi\s*card|cardspay|credit\s*card|\bcred\b|card\s*payment|bbps.*card|payment\s*received|thank\s*you/i],
   ['EMI & loans', /\bemi\b|loan|bajaj\s*fin|home\s*fin/i],
   ['Insurance', /\blic\b|sbi\s*life|insurance|premium|policy/i],
   ['Rent & housing', /\brent\b|maintenance|society|nobroker/i],
-  ['Bills & recharges', /electric|bescom|tneb|msedcl|water|gas\b|airtel|jio|vodafone|\bvi\b|bsnl|recharge|broadband|dth|tata\s*play|bill\s*pay|bbps/i],
-  ['Groceries', /bigbasket|blinkit|zepto|instamart|dmart|grocer|more\s*retail|reliance\s*(fresh|smart)|supermarket|kirana/i],
+  ['Bills & recharges', /electric|bescom|tneb|msedcl|water|\bgas\b|airtel|\bjio(?!\s*mart)|vodafone|\bvi\b|bsnl|recharge|broadband|dth|tata\s*play|bill\s*pay|bbps/i],
+  ['Groceries', /bigbasket|blinkit|zepto|instamart|dmart|jio\s*mart|grocer|more\s*retail|reliance\s*(fresh|smart)|supermarket|kirana/i],
   ['Food & dining', /swiggy|zomato|restaurant|cafe|hotel|food|dine|pizza|domino|kfc|mcdonald|starbucks/i],
   ['Shopping', /amazon|flipkart|myntra|ajio|meesho|nykaa|tata\s*cliq|croma|decathlon|ikea|store|mart\b|retail/i],
-  ['Travel & fuel', /uber|ola\b|rapido|irctc|makemytrip|goibibo|indigo|air\s*india|redbus|petrol|fuel|hpcl|iocl|bpcl|indian\s*oil|fastag|metro/i],
+  ['Travel & fuel', /uber|\bola\b|rapido|irctc|makemytrip|goibibo|indigo|air\s*india|redbus|petrol|fuel|hpcl|iocl|bpcl|indian\s*oil|fastag|metro/i],
   ['Health', /pharma|apollo|medplus|hospital|clinic|diagnost|1mg|pharmeasy|netmeds/i],
-  ['Entertainment', /netflix|hotstar|prime\s*video|spotify|youtube|bookmyshow|pvr|inox|sony\s*liv|zee5/i],
+  ['Education', /\b(school|college|tuition|university|course\w*|exam|udemy|coursera)\b/i],
   ['Cash withdrawals', /\batm\b|cash\s*w|nfs\s*cash|cwdr/i],
+  ['Bank charges', /\b(chrgs?|chgs?|charges?|penal(ty)?|late\s*(payment\s*)?fee|annual\s*fee|gst|igst|cgst|sgst|surcharge|min(imum)?\s*bal\w*)\b/i],
   ['Transfers & UPI', /upi|imps|neft|rtgs|transfer|trf/i],
 ];
 export function categorize(desc, isCredit = false) {
   const d = String(desc || '');
   for (const [cat, re] of CATEGORIES) {
-    if (cat === 'Income' && !isCredit) continue;
+    if (['Income', 'Interest', 'Refunds'].includes(cat) && !isCredit) continue;
     if (re.test(d)) return cat;
   }
   return isCredit ? 'Money in (other)' : 'Other';
@@ -342,7 +346,7 @@ export function parseCard(pages) {
   return {
     kind: 'card', last4, txns,
     summary: { bill, minDue: min?.value ?? null, dueDate: due || '', statementDate, limit: limit?.value ?? null, spend, paid },
-    months: statementDate ? { [ym(statementDate)]: { bill, minDue: min?.value ?? null, dueDate: due || '', spend, paid, cats } } : {},
+    months: statementDate ? { [ym(statementDate)]: { bill, minDue: min?.value ?? null, dueDate: due || '', statementDate, spend, paid, cats } } : {},
     current: bill != null ? { value: bill, date: statementDate } : null,
   };
 }
@@ -353,8 +357,9 @@ const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, se
 export function parseEpf(pages) {
   const text = pagesText(pages);
   const memberId = (text.match(/\b([A-Z]{5}\d{10,17})\b/) || [])[1] || '';
-  let emp = 0, er = 0, pension = 0, seen = false;
-  const months = {};
+  let emp = 0, er = 0, pension = 0, seen = false, open = null, upto = '';
+  const months = {}, rows = [];
+  const inRow = (t) => toIsoDate((t.match(/\b\d{1,2}[-/.]\d{1,2}[-/.]\d{4}\b/) || [])[0] || '');
   const lastNums = (segs) => segs.filter((s) => isAmount(s.text)).map((s) => amountOf(s.text).value);
   for (const lines of pages) for (const l of lines) {
     const segs = segments(l);
@@ -362,28 +367,47 @@ export function parseEpf(pages) {
     const nums = lastNums(segs);
     if (nums.length < 2) continue;
     const last3 = () => (nums.length >= 3 ? nums.slice(-3) : [...nums.slice(-2), 0]);
-    if (/closing\s+balance/i.test(t) || /^\s*OB\b|opening\s+balance/i.test(t)) { [emp, er, pension] = last3(); seen = true; continue; }
-    if (/int\.?\s*updated|interest\s+(credited|updated)/i.test(t)) { const [a, b] = last3(); emp += a; er += b; continue; }
+    const isOpen = /^\s*OB\b|opening\s+balance/i.test(t);
+    if (isOpen || /closing\s+balance/i.test(t)) {
+      [emp, er, pension] = last3(); seen = true;
+      if (isOpen) { open ??= emp + er; if (inRow(t) > upto) upto = inRow(t); }
+      continue;
+    }
+    if (/int\.?\s*updated|interest\s+(credited|updated)/i.test(t)) {
+      const [a, b] = last3(), date = inRow(t); emp += a; er += b; seen = true;
+      if (date > upto) upto = date;
+      if (a + b > 0) rows.push({ date: date || rows[rows.length - 1]?.date || '', type: 'interest', amount: a + b, what: 'Interest credited' });
+      continue;
+    }
     if (/total\s+(contribution|withdrawal|transfer)/i.test(t)) continue;
     const wm = t.trim().match(WAGE_MONTH_RE);
     if (!wm || nums.length < 3) continue;
     const y = +(wm[2] || wm[4]), m = wm[1] ? MON[wm[1].toLowerCase()] : +wm[3];
     if (!m || y < 1990) continue;
-    const txDate = dateIn(segs[1]?.text) || '';
+    const date = dateIn(segs[1]?.text) || `${y}-${String(m).padStart(2, '0')}-28`;
     const isDr = /\bDR\b|withdraw|claim|settle|transfer\s*out/i.test(t);
     const [e, r, p] = nums.slice(-3);
-    const key = ym(txDate) || `${y}-${String(m).padStart(2, '0')}`;
     if (isDr) { emp -= e; er -= r; } else { emp += e; er += r; pension += p; }
-    const rec = (months[key] ||= { added: 0, withdrawn: 0, employee: 0, employer: 0, pension: 0 });
+    const rec = (months[ym(date)] ||= { added: 0, withdrawn: 0, employee: 0, employer: 0, pension: 0 });
     if (isDr) rec.withdrawn += e + r; else { rec.added += e + r; rec.employee += e; rec.employer += r; rec.pension += p; }
-    rec.end = emp + er;
+    if (e + r > 0) rows.push({ date, type: isDr ? 'out' : 'in', amount: e + r, what: isDr ? 'Withdrawn or moved out' : 'Your and your employer\'s share' });
     seen = true;
   }
-  const keys = Object.keys(months).sort();
+  // month-end balances in date order: the yearly interest is printed last but belongs to 31 March
+  const dated = rows.filter((c) => c.date).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  let bal = open ?? 0;
+  for (const c of dated) {
+    bal += c.type === 'out' ? -c.amount : c.amount;
+    const rec = (months[ym(c.date)] ||= { added: 0, withdrawn: 0, employee: 0, employer: 0, pension: 0 });
+    if (c.type === 'interest') rec.interest = (rec.interest || 0) + c.amount;
+    rec.end = Math.round(bal * 100) / 100;
+  }
+  const keys = Object.keys(months).sort(), date = dated[dated.length - 1]?.date || '';
+  if (keys.length) months[keys[keys.length - 1]].end = emp + er;
   return {
-    kind: 'epf', memberId, months,
-    summary: { balance: emp + er, employee: emp, employer: er, pension, from: keys[0] || '', to: keys[keys.length - 1] || '' },
-    current: seen ? { value: emp + er, date: keys.length ? `${keys[keys.length - 1]}-28` : '' } : null,
+    kind: 'epf', memberId, months, rows: dated, interestUpto: upto,
+    summary: { balance: emp + er, employee: emp, employer: er, pension, interest: rows.filter((c) => c.type === 'interest').reduce((a, c) => a + c.amount, 0), from: keys[0] || '', to: keys[keys.length - 1] || '' },
+    current: seen ? { value: emp + er, date } : null,
   };
 }
 

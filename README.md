@@ -15,7 +15,8 @@ A private, local-first wealth dashboard for an Indian investor: portfolio tracke
 | **Balances** | Anything without a statement (PPF, FD, RD, loans) is a typed figure. Fund prices refresh once a day. |
 | **Month by month** | Every month on its own, never summed: net worth at month end, what you put in vs growth, money in, spending by category (bank + cards, excluding investments and card payments), saved %, card bills, and each account's figure. Importing a month again replaces it. A net-worth trend by month. |
 | **Investments** | Grouped (mutual funds, stocks, retirement, deposits, insurance, other) with group totals; tap a holding for units, price, invested, gain, yearly return (XIRR) and actions. Daily fund prices and fund search from AMFI's public list, matched on the phone. Loans. |
-| **Reminders** | Next 30 days, your SIPs with *Mark paid* (logs the instalment into its holding), and **Add to my calendar**: one .ics file with recurring events and alerts for every SIP, card due date and premium, for phone reminders when the app is closed. |
+| **Reminders** | Next 30 days of SIPs, card bills, EMIs, premiums and your own reminders, with a check that your bank balance covers them. Payments found in statements tick themselves off. **Add to my calendar** writes a year of 9 am events with no amounts, and no names unless you choose. App alerts go through the service worker. |
+| **Trends and statements** | Money can be filtered to one bank account or one card's bill period; Trends shows categories month by month, regular payments and top payees. Investments shows what money earned: market gain, EPF interest, savings interest. |
 | **Planner** | Goals with inflation (SIP needed vs your SIP), step-up SIP calculator, rebalancing plan (with optional new money), financial-independence number, emergency-fund months. |
 | **Credit cards** | "Which card should I swipe?" by category and date (reward rate + interest-free days), utilisation, fee-waiver tracking, best purchase day per card, due-date reminders. |
 | **Trading** | Trade journal with P&L and R-multiples, win rate, expectancy, profit factor, losing streaks, a 1%-risk position-size calculator and your pre-trade checklist. |
@@ -64,7 +65,9 @@ Covers the on-device CAS PDF reader (synthetic encrypted CAMS and KFintech state
 index.html            app shell
 css/styles.css        light/dark theme, colour-blind-safe chart palette
 js/finance.js         pure finance maths (tested)
-js/store.js           state, localStorage, backup, .ics calendar export, demo data
+js/store.js           state, localStorage, backup, demo data
+js/analytics.js       spending by account / bill, trends, EPF and bank interest
+js/remind.js          a year of reminders: .ics calendar export and app alerts
 js/insights.js        portfolio summary, goal status, reminders, suggestions
 js/lessons.js         daily lessons + quizzes
 js/caspdf.js          CAMS/KFintech CAS PDF reader (port of casparser's parser, on PDF.js) and the shared PDF opener

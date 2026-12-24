@@ -56,7 +56,8 @@ export function applyStatement(state, key, parsed) {
     const rec = (L.months[m] ||= {});
     const keep = rec[key] || {};
     const e = { src: 'statement', date: p.endDate || p.statementDate || `${m}-28` };
-    for (const k of ['end', 'added', 'withdrawn', 'credits', 'debits', 'cats', 'incomeCats', 'bill', 'minDue', 'dueDate', 'spend', 'paid']) if (p[k] != null) e[k] = p[k];
+    if (p.statementDate) e.stmtDate = p.statementDate;
+    for (const k of ['end', 'added', 'withdrawn', 'interest', 'credits', 'debits', 'cats', 'incomeCats', 'bill', 'minDue', 'dueDate', 'spend', 'paid']) if (p[k] != null) e[k] = p[k];
     if (parsed.kind === 'card' && p.bill != null) e.end = p.bill;
     if (parsed.itemised) e.itemised = true; // its transactions live in state.txns
     // flows-only statements, and ones older than the figure we already have, keep that figure
@@ -132,7 +133,7 @@ export function monthView(state, m) {
   const rec = L.months[m] || {};
   const rows = [];
   let nw = 0, nwPrev = 0, nwKnown = false, prevKnown = false;
-  let putIn = 0, takenOut = 0;
+  let putIn = 0, takenOut = 0, ownPutIn = 0, hasBank = (state.txns || []).some((t) => t.src !== 'hand' && t.acct.startsWith('h:') && t.date.startsWith(m));
   // like-for-like: only accounts with a figure in both months count towards the change
   let cashChange = 0, growth = 0;
   let likeCur = 0, likePrev = 0, likeNet = 0, newlyTracked = 0, likeCount = 0, complete = true;
@@ -152,9 +153,11 @@ export function monthView(state, m) {
     if (!a.owed && !isBank) {
       if (e && (e.added != null || e.withdrawn != null)) { added = +e.added || 0; withdrawn = +e.withdrawn || 0; } else ({ added, withdrawn } = flowsFromTxns(a.ref, m));
       putIn += added; takenOut += withdrawn;
+      if (a.type !== 'epf' && a.type !== 'insurance') ownPutIn += added; // PF leaves before your pay arrives; a premium is already in spending
       if (cur && prev) likeNet += added - withdrawn;
     }
     if (isBank && e && !e.itemised) {
+      if (e.cats) hasBank = true;
       add(incomeCats, e.incomeCats);
       moneyIn += Object.entries(e.incomeCats || {}).filter(([k]) => !/transfer/i.test(k)).reduce((s, [, v]) => s + v, 0);
       for (const [k, v] of Object.entries(e.cats || {})) {
@@ -181,7 +184,7 @@ export function monthView(state, m) {
   add(spendCats, flows.spendCats); add(incomeCats, flows.incomeCats);
   moneyIn += flows.moneyIn; bankInvested += flows.invested;
   const spending = Object.values(spendCats).reduce((s, v) => s + v, 0);
-  const invested = putIn || bankInvested;
+  const invested = hasBank ? bankInvested : ownPutIn || bankInvested; // money that left your bank for investments
   return {
     month: m,
     netWorth: nwKnown ? nw : null,
