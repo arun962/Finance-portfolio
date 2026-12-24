@@ -10,6 +10,7 @@ import * as M from './money.js';
 import * as A from './audit.js';
 import * as N from './navs.js';
 import { icon } from './icons.js';
+import { disguise } from './layout.js';
 import * as Vault from './vault.js';
 import { showLock, autoLock } from './lock.js';
 import { candidatePasswords, PASSWORD_RULES } from './passwords.js';
@@ -668,10 +669,10 @@ function stmtPreviewHtml() {
     ${stmtMonthsHtml(p)}
     ${p.txns?.length ? `<details class="small"><summary>See all ${p.txns.length} transactions</summary><ul class="txns">${p.txns.map((t) => `<li class="txn"><span class="grow"><b>${esc(M.payee(t.desc))}</b><small class="muted">${fmtDate(t.date)}</small></span><b class="${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${money(Math.abs(t.amount), 2)}</b></li>`).join('')}</ul></details>` : ''}
     ${p.sample ? `<details class="small" open><summary>What the reader saw in this file</summary>
-      <p class="muted">Account numbers are masked. You can still get your transactions in: open the PDF, select everything, copy, and paste it into the box on this page.</p>
+      <p class="muted">This shows your own figures, so keep it to yourself. To get the reader fixed, use <b>A statement isn't read properly?</b> on the Add page. You can still get your transactions in: open the PDF, select everything, copy, and paste it into the box on this page.</p>
       <button class="btn small primary" data-action="to-paste">Paste the text instead</button>
       <pre class="sample" id="stmt-sample">${esc(p.sample.length ? p.sample.join('\n') : '(no text found: the PDF may be a scanned image)')}</pre>
-      <button class="btn small" data-action="stmt-copy">Copy</button></details>` : ''}
+      </details>` : ''}
     ${saveable ? `<label class="field"><span>Save to</span><select data-stmttarget>
       ${targets.map((t) => `<option value="${t.key}" ${stmt.target === t.key ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
       <option value="new" ${stmt.target === 'new' ? 'selected' : ''}>New account: ${esc(newAccountName(p))}</option></select>
@@ -934,6 +935,7 @@ pages.add = () => {
     <p class="muted small">Use this if a PDF won't read. Copy your bank messages, or open the PDF, select everything and copy.</p>
     <textarea id="paste-text" rows="4" placeholder="A/C X1234 debited by 640.0 on date 03Nov26 trf to SWIGGY…"></textarea>
     <button class="btn big block" data-action="paste-read">Read it</button></div>
+  ${layoutCard()}
   <a class="btn block" href="#update">Update a balance (FD, RD, PPF, loan)</a>
   <a class="btn block" href="#setup">Add an account</a>`;
 };
@@ -1306,6 +1308,11 @@ function remove(coll, id, what) {
   persist(); render();
 }
 
+async function copyFrom(sel) {
+  const el = $(sel);
+  try { await navigator.clipboard.writeText(el?.textContent || ''); toast('Copied.'); } catch { const r = document.createRange(); r.selectNodeContents(el); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Selected. Press copy.'); }
+}
+
 // ---------- PIN lock ----------
 const PIN_NEW = [{ key: 'pin', label: 'New PIN (6 digits or more)', type: 'password', required: true, hint: 'Longer is stronger. Letters work too.' }, { key: 'again', label: 'Type it again', type: 'password', required: true }];
 const PIN_OLD = { key: 'old', label: 'Current PIN', type: 'password', required: true };
@@ -1475,7 +1482,7 @@ async function askPassword(fileName, note, values = {}) {
   return { pw, facts, remember, values: v };
 }
 
-async function handlePdf(file) {
+async function openAnyPdf(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const [pdfjs, { openPdf, casFromPages }] = await Promise.all([loadPdfJs(), import('./caspdf.js')]);
   const tryOpen = async (password) => {
@@ -1502,12 +1509,45 @@ async function handlePdf(file) {
     }
     if (!opened) note = ans.pw && list.length === 1 ? 'That password did not work' : 'None of the usual formats worked. Check the details or type the password';
   }
+  return { opened, casFromPages };
+}
+async function handlePdf(file) {
+  const got = await openAnyPdf(file);
+  if (!got) return;
+  const { opened, casFromPages } = got;
   const parsed = St.parseStatementPages(opened.pages);
   if (parsed.kind !== 'cas') return openStatement(file.name, parsed);
   const json = casFromPages(opened.pages, opened.sample);
   const cas = I.parseCasparser(json);
   openHoldings({ fileName: file.name, kind: 'holdings', parsed: cas, source: cas.source });
 }
+
+/** Statements reduced to their headings and positions, for sending to whoever fixes the reader. Nothing is saved. */
+let layoutText = '';
+async function showLayout(files) {
+  if (batch) return toast('Finish the files you are adding first.');
+  batch = { files: [], review: [], saved: [], left: [] };
+  const parts = [];
+  try {
+    for (const f of files) {
+      toast('Hiding your details…');
+      try {
+        if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') throw new Error('only PDF files');
+        const got = await openAnyPdf(f);
+        if (!got) continue;
+        const words = got.opened.pages.some((p) => (Array.isArray(p) ? p : p.lines).length);
+        parts.push(`=== file ${parts.length + 1}: read as ${St.parseStatementPages(got.opened.pages).kind} ===\n${words ? disguise(got.opened.pages) : 'no text in this PDF: it is a scanned image'}`);
+      } catch (e) { parts.push(`=== file ${parts.length + 1}: could not be opened (${String(e.message).replace(/\d/g, '9').slice(0, 80)}) ===`); }
+    }
+  } finally { batch = null; }
+  layoutText = parts.join('\n\n');
+  render();
+  $('#layout-card')?.scrollIntoView({ block: 'start' });
+}
+const layoutCard = () => `<div class="card" id="layout-card"><h2>A statement isn't read properly?</h2>
+  <p class="muted small">Make a disguised copy to send for fixing. Every number becomes 9 and every name becomes Xxxx, here on your phone. Only the headings and their positions stay.</p>
+  <label class="btn big block">${layoutText ? 'Pick other PDFs' : 'Pick the PDFs'}<input type="file" accept=".pdf,application/pdf" data-layoutfile multiple hidden></label>
+  ${layoutText ? `<p class="small">Look through it first, then copy.</p><pre class="sample" id="layout-text">${esc(layoutText)}</pre><button class="btn primary big block" data-action="layout-copy">Copy</button>` : ''}</div>`;
 
 function previewHtml() {
   if (!pending) return '';
@@ -1841,7 +1881,8 @@ const actions = {
   'to-paste': () => { stmt = null; if (batch?.saved.length) persist(); batch = null; render(); $('#paste-card').scrollIntoView(); $('#paste-text').focus(); },
   'stmt-save': () => saveStatement(),
   'stmt-cancel': () => { stmt = null; render(); pump(); },
-  'stmt-copy': async () => { const t = $('#stmt-sample')?.textContent || ''; try { await navigator.clipboard.writeText(t); toast('Copied.'); } catch { const r = document.createRange(); r.selectNodeContents($('#stmt-sample')); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Selected. Press copy.'); } },
+  'layout-copy': () => copyFrom('#layout-text'),
+  'stmt-copy': () => copyFrom('#stmt-sample'),
   'month-step': (el) => { const ms = L.ledgerMonths(state, todayIso()); state._month = ms[Math.max(0, Math.min(ms.length - 1, ms.indexOf(shownMonth()) + +el.dataset.dir))]; state._cat = ''; state._allTxns = false; render(); },
   'import-apply': () => {
     const r = I.applyImport(state, pending.plan, pending.kind, uid);
@@ -1900,6 +1941,7 @@ document.addEventListener('change', (e) => {
     if (!file) return;
     file.text().then((txt) => { try { state = Store.importJson(txt); persist(); render(); toast('Backup restored.'); } catch (err) { alert(err.message); } });
   }
+  else if (t.matches('[data-layoutfile]')) { const fs = [...t.files]; t.value = ''; if (fs.length) showLayout(fs); }
   else if (t.matches('[data-importfile]')) { const fs = [...t.files]; t.value = ''; if (fs.length) intake(fs); }
   else if (t.matches('[data-importkind]') && pending) { pending.kind = t.value; const spec = t.value === 'trades' ? I.TRADE_COLUMNS : I.HOLDING_COLUMNS; pending.headerIdx = I.findHeaderRow(pending.rows, spec); pending.mapping = I.detectColumns(pending.rows[pending.headerIdx].map(String), spec); recomputePending(); render(); }
   else if (t.matches('[data-headerrow]') && pending) { pending.headerIdx = Math.max(0, Math.min(pending.rows.length - 1, +t.value - 1)); pending.mapping = I.detectColumns(pending.rows[pending.headerIdx].map(String), pending.kind === 'trades' ? I.TRADE_COLUMNS : I.HOLDING_COLUMNS); recomputePending(); render(); }

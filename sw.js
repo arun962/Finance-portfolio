@@ -1,10 +1,10 @@
 // Offline support: serve the app shell from cache; a new CACHE name installs the next version whole.
 // Only same-origin files are cached; the daily price list, navs.json, always comes from the network.
-const CACHE = 'wealth-os-v15'; // bump on every release so phones pick up new files
+const CACHE = 'wealth-os-v16'; // bump on every release so phones pick up new files
 const INBOX = 'wealth-os-inbox'; // files shared to the app, kept only until the page reads them
 const SHELL = [
   './', 'index.html', 'css/styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/finance.js', 'js/store.js', 'js/insights.js', 'js/lessons.js', 'js/importers.js', 'js/caspdf.js', 'js/tasks.js', 'js/statements.js', 'js/ledger.js', 'js/passwords.js', 'js/money.js', 'js/audit.js', 'js/navs.js', 'js/vault.js', 'js/lock.js', 'js/icons.js',
+  'js/app.js', 'js/finance.js', 'js/store.js', 'js/insights.js', 'js/lessons.js', 'js/importers.js', 'js/caspdf.js', 'js/tasks.js', 'js/statements.js', 'js/ledger.js', 'js/passwords.js', 'js/money.js', 'js/audit.js', 'js/navs.js', 'js/layout.js', 'js/vault.js', 'js/lock.js', 'js/icons.js',
   'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
   'fonts/hanken-grotesk-latin-wght-normal.woff2', 'fonts/hanken-grotesk-latin-ext-wght-normal.woff2',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png',
