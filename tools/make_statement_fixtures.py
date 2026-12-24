@@ -216,3 +216,38 @@ def nps_real(c):
     tx('05-Nov-2026', 'By Voluntary Contributions', '', [('3,750.00', '56.3000', '66.6075'), ('750.00', '43.8000', '17.1233'), ('500.00', '41.0500', '12.1803')])
     tx('09-Dec-2026', 'Closing Balance', '', [('', '', '3,012.4417'), ('', '', '700.1182'), ('', '', '655.9034')])
 pdf('nps-protean.pdf', nps_real)
+
+# ---------- SBI Life: two funds with running units, charges, and a summary (invented layout, real contents) ----------
+def life_units(c):
+    def L(y, cells, size=7): row(c, y, cells, size)
+    L(810, [(180, 'SBI Life Insurance Company Limited', 'l')], 11); L(796, [(200, 'Transaction Cum Unit Statement', 'l')], 9)
+    L(778, [(30, 'Policy Number', 'l'), (130, '1K234567890', 'l'), (320, 'Product Name', 'l'), (420, 'SBI Life - Smart Wealth Builder', 'l')])
+    L(766, [(30, 'Sum Assured', 'l'), (130, '10,00,000.00', 'l'), (320, 'Next Premium Due Date', 'l'), (420, '28/12/2026', 'l')])
+    L(754, [(30, 'Statement Period', 'l'), (130, '01/04/2026 to 30/11/2026', 'l')])
+    y = 730; tot = 0; held = []
+    for fund, nav0, open_u, gross in [('Equity Optimiser Fund', 42.1034, 1500.12345, 30000.0), ('Bond Optimiser Fund', 21.5071, 900.5, 20000.0)]:
+        L(y, [(30, 'Fund Name : ' + fund, 'l')], 8); y -= 12
+        L(y, [(30, 'Transaction Date', 'l'), (110, 'Transaction Type', 'l'), (330, 'Amount (Rs.)', 'r'), (400, 'NAV (Rs.)', 'r'), (470, 'Units', 'r'), (550, 'Unit Balance', 'r')]); y -= 12
+        bal = open_u
+        L(y, [(30, '01/04/2026', 'l'), (110, 'Opening Balance', 'l'), (550, f'{bal:.5f}', 'r')]); y -= 11
+        for d, w, amt, k in [('28/06/2026', 'Renewal Premium', gross * .97, 1.01), ('01/07/2026', 'Mortality Charges', -41.37, 1.012), ('01/07/2026', 'Policy Administration Charges', -45.0, 1.012), ('01/08/2026', 'Mortality Charges', -40.92, 1.03)]:
+            nav = round(nav0 * k, 4); u = round(amt / nav, 5); bal = round(bal + u, 5)
+            L(y, [(30, d, 'l'), (110, w, 'l'), (330, f'{amt:,.2f}', 'r'), (400, f'{nav:.4f}', 'r'), (470, f'{u:.5f}', 'r'), (550, f'{bal:.5f}', 'r')]); y -= 11
+        nav = round(nav0 * 1.05, 4); held.append((fund, bal, nav, round(bal * nav, 2))); y -= 8
+    if FULL[0]:
+        L(y, [(30, 'Fund Summary as on 30/11/2026', 'l')], 8); y -= 12
+        L(y, [(30, 'Fund Name', 'l'), (330, 'Closing Units', 'r'), (400, 'NAV (Rs.)', 'r'), (520, 'Fund Value (Rs.)', 'r')]); y -= 12
+        for n, b, nv, v in held: L(y, [(30, n, 'l'), (330, f'{b:.5f}', 'r'), (400, f'{nv:.4f}', 'r'), (520, f'{v:,.2f}', 'r')]); y -= 11
+        L(y, [(30, 'Total', 'l'), (520, f'{sum(h[3] for h in held):,.2f}', 'r')]); print('ULIP', held, round(sum(h[3] for h in held), 2))
+FULL = [True]; pdf('sbi-life-units.pdf', life_units)
+FULL[0] = False; pdf('sbi-life-units-nosummary.pdf', life_units)
+
+def life_cert(c):
+    def L(y, cells, size=7): row(c, y, cells, size)
+    L(810, [(180, 'SBI Life Insurance Company Limited', 'l')], 11); L(796, [(210, 'Premium Paid Certificate', 'l')], 9)
+    L(780, [(30, 'This is to certify that the following premiums were received during 01/04/2026 to 31/03/2027, eligible under Section 80C.', 'l')])
+    L(760, [(30, 'Policy No.', 'l'), (110, 'Due Date', 'l'), (180, 'Receipt Date', 'l'), (330, 'Premium (Rs.)', 'r'), (420, 'GST (Rs.)', 'r'), (520, 'Total (Rs.)', 'r')])
+    for y, d, r in [(746, '28/06/2026', '26/06/2026'), (734, '28/12/2026', '22/12/2026')]:
+        L(y, [(30, '1K234567890', 'l'), (110, d, 'l'), (180, r, 'l'), (330, '25,000.00', 'r'), (420, '562.50', 'r'), (520, '25,562.50', 'r')])
+    L(720, [(30, 'Total Premium Paid', 'l'), (520, '51,125.00', 'r')])
+pdf('sbi-life-certificate.pdf', life_cert)

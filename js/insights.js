@@ -228,7 +228,7 @@ export function insights(state, today = new Date()) {
       add('info', `Check what ${h.name} really earns`, `${Number.isFinite(x) ? `Its return so far works out to about ${x.toFixed(1)}% a year. ` : 'Record each premium (Holdings → Premium paid) to see its real return. '}${h.policyKind === 'ulip' ? 'ULIPs carry charges and a 5-year lock-in' : 'Endowment plans typically return 4–6%'}; compare with term cover plus an index fund before buying more. Don't surrender in a hurry: check the surrender value and charges first.`, 'holdings');
     }
   }
-  const unknownCost = state.holdings.filter((h) => h.costUnknown);
+  const unknownCost = state.holdings.filter((h) => h.costUnknown && h.type !== 'insurance');
   if (unknownCost.length) add('info', `${unknownCost.length} holding(s) without a buy cost`, 'Gains look like zero for these. Import your broker holdings report (it has average buy prices) or edit them.', 'import');
   const imported = state.holdings.filter((h) => h.lastImported);
   if (imported.length && imported.every((h) => daysBetween(h.lastImported, today) > 45)) add('info', 'Imported data is over 45 days old', 'Download a fresh CAS / depository statement and import it to refresh units and costs.', 'import');

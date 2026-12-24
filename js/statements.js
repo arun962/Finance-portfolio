@@ -393,7 +393,7 @@ function figures(segs) {
   const out = [];
   for (const g of segs) {
     if (/^[-–]$/.test(g.text.trim())) { out.push({ v: 0, x: (g.x0 + g.x1) / 2, x0: g.x0 }); continue; }
-    for (const m of g.text.matchAll(/(\(\s*)?(-\s*)?(\d[\d,]*\.\d+|(?<![\d.])\.\d+)(?![\d.]*\s*%)/g)) {
+    for (const m of g.text.replace(/\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b/g, ' ').matchAll(/(\(\s*)?(-\s*)?(\d[\d,]*\.\d+|(?<![\d.])\.\d+)(?![\d.]*\s*%)/g)) {
       out.push({ v: (m[1] || m[2] ? -1 : 1) * +m[3].replace(/,/g, ''), x: (g.x0 + g.x1) / 2, x0: g.x0 });
     }
   }
@@ -522,38 +522,150 @@ export function parseNps(pages) {
   };
 }
 
-// ---------- insurance documents (SBI Life unit statement / receipt, LIC premium statement) ----------
+// ---------- insurance documents (SBI Life / LIC: unit statement, premium certificate, receipt) ----------
+// No insurer publishes these layouts, so nothing here depends on one: a fund is any row where units x NAV = value,
+// and a transaction is any dated row where units x NAV = amount and the running units move by those units.
+const times = (v, u, n) => Math.abs(Math.abs(v) - Math.abs(u * n)) <= (Math.abs(v) > 100 ? Math.max(0.6, Math.abs(v) * 0.001) : 0.06);
+const fundClass = (n) => (/bond|money\s*market|gilt|debt|corporate|discontinu|liquid/i.test(n) ? 'debt' : 'equity');
+const fundIn = (t) => {
+  const m = String(t).match(/([A-Z][A-Za-z0-9&/+.' -]*?\bfund\b(?:\s*[-–]?\s*(?:III|II|I|\d)\b)?)/i);
+  const n = m ? m[1].replace(/^.*?(?:fund\s+name|name\s+of\s+(?:the\s+)?fund|scheme)\s*[:\-]?\s*/i, '').replace(/\s+/g, ' ').trim() : '';
+  return !n || n.length < 7 || /^(total|net|your|the|closing|opening|current|allocated)?\s*fund$/i.test(n) || /fund\s+(value|management|name)/i.test(String(t).slice(m.index, m.index + m[0].length + 12)) ? '' : n;
+};
+/** The figure that belongs to a label: later in its cell, in the next cells, or underneath it. */
+function figureNear(L, re) {
+  for (let i = 0; i < L.length; i++) for (let k = 0; k < L[i].segs.length; k++) {
+    const g = L[i].segs[k], m = g.text.match(re);
+    if (!m) continue;
+    const inCell = figures([{ ...g, text: g.text.slice(m.index + m[0].length) }]);
+    if (inCell.length) return inCell[0].v;
+    const next = L[i].segs.slice(k + 1, k + 4), stop = next.findIndex((x) => /[A-Za-z]{4}/.test(x.text));
+    const beside = figures(stop < 0 ? next : next.slice(0, stop));
+    if (beside.length) return beside[0].v;
+    for (const l of L.slice(i + 1, i + 4)) {
+      const under = figures(l.segs.filter((x) => x.x1 >= g.x0 - 6 && x.x0 <= g.x1 + 6));
+      if (under.length) return under[0].v;
+    }
+  }
+  return null;
+}
+
 export function parseInsurance(pages) {
   const text = pagesText(pages);
+  const L = pages.flat().map((l) => { const segs = segments(l); return { segs, text: lineText(segs) }; }).filter((l) => l.segs.length);
+  for (const l of L) l.date = l.segs.slice(0, 3).map((g) => dateIn(g.text)).find(Boolean) || '';
   const insurer = /sbi\s*life/i.test(text) ? 'SBI Life' : /life\s+insurance\s+corporation|\bLIC\b/.test(text) ? 'LIC' : '';
-  const policyNo = (text.match(/policy\s*(?:no|number)\.?\s*[:\-]?\s*([A-Z0-9]{6,})/i) || [])[1] || '';
-  const fund = labelled(pages, /(total\s+)?fund\s+value|surrender\s+value|policy\s+value/i);
-  const asOn = labelled(pages, /(as\s+on|valuation\s+date|statement\s+date|nav\s+date)/i, 'date');
-  const nextDue = labelled(pages, /(next\s+)?(premium\s+)?due\s+date|next\s+due/i, 'date');
-  const sumAssured = labelled(pages, /sum\s+assured/i);
-  const premium = labelled(pages, /(installment|instalment|modal)?\s*premium(\s+amount)?/i);
-  const paid = [];
-  const seen = new Set();
-  for (const lines of pages) for (const l of lines) {
-    const segs = segments(l);
-    const t = lineText(segs);
-    const date = dateIn(segs[0]?.text);
-    if (!date || !/premium|renewal|receipt|paid|due/i.test(text)) continue;
-    const nums = segs.filter((s) => isAmount(s.text) && !dateIn(s.text)).map((s) => amountOf(s.text).value).filter((v) => v >= 100);
-    if (!nums.length || /fund\s+value|nav|units/i.test(t)) continue;
-    const k = `${date}:${nums[0]}`;
-    if (seen.has(k)) continue;
-    seen.add(k);
-    paid.push({ date, amount: nums[0] });
+  const policyNo = (text.match(/policy\s*(?:no|number|id)\.?\s*[:\-]?\s*((?=[A-Z0-9]*\d{4})[A-Z0-9]{7,})/i) || text.match(/\b(\d[A-Z]\d{9})\b/) || (/policy/i.test(text) ? text.match(/\b(\d{9}|\d{11})\b/) : null) || [])[1] || '';
+
+  // ---- transactions: work out which column is which from the arithmetic
+  const rows = L.map((l, i) => ({ i, l, f: figures(l.segs).map((x) => x.v) })).filter((r) => r.l.date && r.f.length >= 3);
+  let best = null;
+  const width = Math.max(0, ...rows.map((r) => r.f.length));
+  for (let v = 0; v < width; v++) for (let u = 0; u < width; u++) for (let n = 0; n < width; n++) {
+    if (v === u || u === n || v === n) continue;
+    const hit = rows.filter((r) => r.f[v] && r.f[u] && r.f[n] > 0 && times(r.f[v], r.f[u], r.f[n]));
+    if (!hit.length) continue;
+    const mean = (k) => hit.reduce((a, r) => a + Math.abs(r.f[k]), 0) / hit.length;
+    const spread = (k) => hit.reduce((a, r) => a + Math.abs(Math.abs(r.f[k]) - mean(k)), 0) / hit.length / (mean(k) || 1);
+    const score = hit.length + (hit.length > 1 && spread(n) < spread(u) ? 0.5 : 0); // the NAV drifts, the units jump about
+    if (!best || score > best.score) best = { v, u, n, score };
   }
+  const txns = [];
+  let section = '';
+  L.forEach((l, i) => {
+    if (!l.date) { const f = fundIn(l.text); if (f && !figures(l.segs).length) section = f; return; }
+    const f = figures(l.segs).map((x) => x.v), words = l.segs.filter((g) => /[A-Za-z]{3}/.test(g.text) && !/^\d{1,2}[-/ ][A-Za-z]{3}/.test(g.text)).map((g) => g.text).join(' ');
+    if (!best || f.length < 3 || !(f[best.n] > 0) || !times(f[best.v], f[best.u], f[best.n])) return;
+    txns.push({ date: l.date, what: words || 'Transaction', fund: fundIn(words) || section, amount: f[best.v], units: f[best.u], nav: f[best.n], rest: f.filter((_, k) => ![best.v, best.u, best.n].includes(k)), i });
+  });
+  // running units, per fund: a leftover column that moves by exactly this row's units
+  const byFund = new Map();
+  for (const t of txns) byFund.set(t.fund, [...(byFund.get(t.fund) || []), t]);
+  for (const list of byFund.values()) list.forEach((t, k) => {
+    const prev = list[k - 1];
+    t.balance = t.rest.find((b) => (prev?.balance != null ? Math.abs(Math.abs(b - prev.balance) - Math.abs(t.units)) < 0.002 : b >= Math.abs(t.units) - 0.002)) ?? null;
+    if (prev?.balance != null && t.balance != null) t.out = t.balance < prev.balance;
+  });
+
+  // ---- what is held now
+  let funds = [];
+  for (const l of L) {
+    if (l.date && best) continue;
+    const f = figures(l.segs).map((x) => x.v).filter((x) => x > 0);
+    let hit = null;
+    for (let v = 0; v < f.length && !hit; v++) for (let u = 0; u < f.length && !hit; u++) for (let n = 0; n < f.length && !hit; n++) if (v !== u && u !== n && v !== n && f[v] > f[n] && f[v] > 1 && f[n] !== 1 && f[u] !== 1 && times(f[v], f[u], f[n])) hit = { value: f[v], units: f[u], nav: f[n] };
+    if (!hit) continue;
+    const name = fundIn(l.text) || l.segs.filter((g) => /[A-Za-z]{4}/.test(g.text)).map((g) => g.text).join(' ').trim();
+    const head = L.slice(Math.max(0, L.indexOf(l) - 8), L.indexOf(l)).flatMap((x) => x.segs), at = (re) => { const h = head.filter((g) => re.test(g.text)).pop(); return h ? (h.x0 + h.x1) / 2 : null; };
+    const navX = at(/\bNAV\b/i), pos = figures(l.segs);
+    const px = (val) => pos.find((y) => y.v === val)?.x ?? 0;
+    if (navX != null && Math.abs(px(hit.units) - navX) < Math.abs(px(hit.nav) - navX)) [hit.units, hit.nav] = [hit.nav, hit.units];
+    if (/fund|equity|bond|market|growth|units?|nav|balance/i.test(`${name} ${head.map((g) => g.text).join(' ')}`)) funds.push({ name: name || 'Fund', ...hit });
+  }
+  const sideways = funds.length ? { schemes: [] } : npsSchemes(L); // funds across, figures down
+  if (sideways.schemes.length > 1 && sideways.checked) funds = sideways.schemes.filter((x) => x.value > 0);
+  const total = figureNear(L, /total\s+fund\s+value|fund\s+value|policy\s+value|surrender\s+value/i);
+  if (!funds.length) { // one fund, each figure beside its label
+    const u = figureNear(L, /(closing|total|balance|available)\s*(balance)?\s*\(?\s*(in\s+)?units?\)?|no\.?\s*of\s+units|units\s+held/i), n = figureNear(L, /\bNAV\b(\s+as\s+on\s+[\w/-]+)?/i);
+    if (u && n && total && times(total, u, n)) funds = [{ name: [...byFund.keys()].find(Boolean) || fundIn(text) || 'Fund', units: u, nav: n, value: total }];
+  }
+  let estimated = false;
+  if (!funds.length && total == null) for (const [name, list] of byFund) { // no summary: units left x the last NAV used
+    const last = [...list].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.i - b.i)).pop();
+    if (last?.balance > 0) { funds.push({ name: name || 'Fund', units: last.balance, nav: last.nav, value: Math.round(last.balance * last.nav * 100) / 100 }); estimated = true; }
+  }
+  funds = funds.map((x) => ({ ...x, cls: fundClass(x.name) }));
+  const sum = Math.round(funds.reduce((a, x) => a + x.value, 0) * 100) / 100;
+  const agrees = total == null || Math.abs(total - sum) <= Math.max(1, sum * 0.002) || funds.some((x) => Math.abs(x.value - total) < 1);
+  const value = funds.length && agrees ? sum : total;
+
+  // ---- premiums
+  const isPremium = (t) => /premium|renewal|instal?l?ment|top[\s-]?up/i.test(t) && !/charge|allocation|\btax\b|\bgst\b|waiver|next/i.test(t.replace(/net\s+of\s+[^,]*/i, ''));
+  const premiums = [], charges = [], addPremium = (date, amount) => { const same = premiums.find((x) => x.date === date); if (same) same.amount = Math.round((same.amount + amount) * 100) / 100; else premiums.push({ date, amount }); };
+  if (txns.length) for (const t of txns) {
+    const amt = Math.abs(t.amount);
+    if (isPremium(t.what) && !t.out) addPremium(t.date, amt); // one premium can buy several funds
+    else if (/charge|mortality|admin|fee|tax|gst|allocation/i.test(t.what)) charges.push({ date: t.date, what: t.what, amount: amt });
+  } else {
+    const paidDoc = /premium\s+(paid|payment|receipt|deposit|acknowledg|certificate)|receipt|80\s*C/i.test(text);
+    const seen = new Set();
+    for (const l of L) {
+      const inRow = l.date || (paidDoc && l.segs.map((g) => dateIn(g.text)).find(Boolean));
+      if (!inRow || !(paidDoc || isPremium(l.text)) || /total|sum\s+assured|maturity|birth|commencement/i.test(l.text)) continue;
+      const n = l.segs.filter((g) => !dateIn(g.text) && isAmount(g.text) && /[.,]/.test(g.text)).map((g) => amountOf(g.text).value).filter((v) => v >= 100);
+      if (!n.length) continue;
+      const all = figures(l.segs).map((x) => x.v), withTax = n.find((x) => all.some((y, j) => all.some((z, k) => j !== k && y > 0 && z > 0 && y < x && z < x && Math.abs(y + z - x) < 0.02)));
+      const key = `${inRow}:${withTax || n[0]}`;
+      if (!seen.has(key)) { seen.add(key); premiums.push({ date: inRow, amount: withTax || n[0] }); }
+    }
+  }
+  const premium = labelled(pages, /(installment|instalment|modal)\s*premium(\s+amount)?|^\s*premium\s+amount/i)?.value ?? null;
+  const paidTotal = figureNear(L, /total\s+premiums?\s*(amount\s*)?(paid|received|deposited)|premiums?\s+paid\s+(till|to|up\s*to)\s*date|total\s+amount\s+paid/i);
+  const paidToDate = figureNear(L, /(total\s+)?premiums?\s+(amount\s+)?(paid|received)\s+(till|to|up\s*to|until)\s*-?\s*date|total\s+premiums?\s+paid\s+since/i); // everything ever paid, unlike a yearly certificate
+  if (!premiums.length && !txns.length) {
+    const on = labelled(pages, /(receipt|payment|paid|transaction)\s*(date|on)/i, 'date');
+    const amt = figureNear(L, /(total\s+)?(premium|amount)\s*(amount\s*)?(paid|received)|total\s+premium/i) || premium;
+    if (on && amt) premiums.push({ date: on, amount: amt });
+  }
+
+  const lastRow = txns.map((t) => t.date).sort().pop() || '';
+  const d = (re) => readDate((text.match(new RegExp(`${re}\\s*:?\\s*(?:is\\s*)?${LONG_DATE.replace('[-/]\\d{1,2}[-/]', '[-/.]\\d{1,2}[-/.]')}`, 'i')) || [])[1]);
+  const asOn = d('(?:fund\\s+value|NAV|units?|value|valuation|balance)[^\\n]{0,40}?as\\s+(?:on|at)') || d('as\\s+(?:on|at)') || labelled(pages, /(valuation|statement|nav)\s*(generated\s*)?(date|on)/i, 'date') || (estimated ? lastRow : '') || lastRow;
+  const due = labelled(pages, /next\s+(premium\s+)?due(\s+(date|on))?|(premium\s+)?due\s+date/i, 'date');
+  const nextDue = due && !premiums.some((x) => x.date >= due) ? due : ''; // a due date already paid is not the next one
+  const sumAssured = labelled(pages, /sum\s+assured/i);
   const months = {};
-  for (const p of paid) (months[ym(p.date)] ||= { added: 0 }).added += p.amount;
-  if (fund && asOn) (months[ym(asOn)] ||= { added: 0 }).end = fund.value;
-  return {
-    kind: 'insurance', insurer, policyNo, months, premiums: paid,
-    summary: { fundValue: fund?.value ?? null, date: asOn || '', nextDue: nextDue || '', sumAssured: sumAssured?.value ?? null, premium: premium?.value ?? null },
-    current: fund ? { value: fund.value, date: asOn || '' } : null,
+  for (const p of premiums) { const r = (months[ym(p.date)] ||= { added: 0 }); r.added = Math.round((r.added + p.amount) * 100) / 100; }
+  if (value && asOn) (months[ym(asOn)] ||= { added: 0 }).end = value;
+  const verified = !!(funds.length && agrees && !estimated);
+  const out = {
+    kind: 'insurance', insurer, policyNo, months, premiums, schemes: agrees ? funds : [], charges, verified, estimated, clash: !!(funds.length && !agrees),
+    netPremiums: txns.length > 0, // unit rows show what was invested after charges, not the premium itself
+    summary: { fundValue: value ?? null, date: value ? asOn : '', nextDue: nextDue || '', sumAssured: sumAssured?.value ?? null, premium, paidTotal, paidToDate },
+    current: value ? { value, date: asOn || '' } : null,
   };
+  if ((/\bNAV\b|unit\s+statement/i.test(text) && !verified) || (!out.current && !premiums.length)) out.sample = maskSample(pages);
+  return out;
 }
 
 // ---------- detection and the one entry point ----------
@@ -563,6 +675,8 @@ export function detectKind(text) {
   if (/\bPRAN\b|permanent\s+retirement\s+account/i.test(text) && /scheme\s*wise|holdings?\s*\(\s*investments?\s*\)|NPS[\s-]*(transaction|holding|account)?\s*statement|pension\s+fund\s+scheme|scheme\s+(preference|choice)|statement\s+for\s+tier|transaction\s+statement/i.test(text)) return 'nps';
   if (/total\s+(amount\s+)?due/i.test(text) && /min(imum)?\.?\s+(amount\s+)?due/i.test(text)) return 'card';
   if (/provident\s+fund|EPFO|member\s+passbook/i.test(text) && /(wage|contribution|employee\s+share|ee\s+share)/i.test(text)) return 'epf';
+  const ledgerHead = /(debit|withdrawal)[\s\S]{0,60}balance/i.test(text);
+  if (!ledgerHead && /sbi\s*life|life\s+insurance/i.test(text) && /unit\s+statement|fund\s+value|premium\s+(paid|receipt|payment|certificate|acknowledg)|sum\s+assured|policy\s*(no|number|id|status)/i.test(text)) return 'insurance';
   if (/policy\s*(no|number)/i.test(text) && /(premium|fund\s+value|surrender|sum\s+assured)/i.test(text)) return 'insurance';
   if (/\bPRAN\b/i.test(text) && /national\s+pension|tier\s*-?\s*i/i.test(text) && !/(debit|withdrawal)[\s\S]{0,60}balance/i.test(text)) return 'nps';
   if (/balance/i.test(text) && /(debit|withdraw|credit|deposit|narration|particulars)/i.test(text)) return 'bank';
@@ -636,6 +750,8 @@ function warningsFor(p) {
   if (p.kind === 'epf' && !p.current) w.push('No balance rows were recognised in this passbook.');
   if (p.kind === 'nps' && !p.current) w.push('The holding value was not found; enter it from the NPS app.');
   if (p.kind === 'nps' && p.clash) w.push('The scheme figures do not fully agree with each other. Compare them with the statement before saving.');
+  if (p.kind === 'insurance' && p.clash) w.push('The funds do not add up to the total printed on the statement. Compare them before saving.');
+  if (p.kind === 'insurance' && p.estimated) w.push('No fund summary was found, so the value is the units left × the last NAV on the statement. Compare it with the app before saving.');
   if (p.kind === 'insurance' && !p.current && !p.premiums?.length) w.push('Neither a fund value nor premium payments were found in this document.');
   return w;
 }

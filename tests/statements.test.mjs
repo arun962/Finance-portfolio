@@ -122,3 +122,47 @@ test('a bank statement that mentions a PRAN is still a bank statement', () => {
   const r = parseStatementRows([['Txn Date', 'Description', 'Debit', 'Credit', 'Balance'], ['1 Nov 2026', 'NPS TRUST PRAN 110012345678 TIER I', '5000.00', '', '20000.00'], ['2 Nov 2026', 'UPI', '100.00', '', '19900.00']]);
   assert.equal(r.kind, 'bank'); assert.equal(r.txns.length, 2);
 });
+
+test('SBI Life unit statement: funds, value, premiums and charges kept apart', async () => {
+  const r = await read('sbi-life-units.pdf');
+  assert.equal(r.kind, 'insurance'); assert.equal(r.policyNo, '1K234567890'); assert.equal(r.verified, true); assert.deepEqual(r.warnings, []);
+  assert.deepEqual(r.current, { value: 136812.09, date: '2026-11-30' });
+  assert.deepEqual(r.schemes.map((x) => [x.name, x.units, x.cls]), [['Equity Optimiser Fund', 2181.46582, 'equity'], ['Bond Optimiser Fund', 1787.78007, 'debt']]);
+  assert.deepEqual(r.premiums, [{ date: '2026-06-28', amount: 48500 }], 'charges are not premiums');
+  assert.equal(r.charges.length, 6);
+});
+test('SBI Life unit statement without a summary is an estimate to check', async () => {
+  const r = await read('sbi-life-units-nosummary.pdf');
+  assert.equal(r.estimated, true); assert.equal(r.verified, false); assert.equal(r.warnings.length, 1); assert.ok(r.sample.length);
+  assert.equal(r.schemes[1].units, 1787.78007);
+});
+test('SBI Life premium certificate', async () => {
+  const r = await read('sbi-life-certificate.pdf');
+  assert.deepEqual(r.premiums.map((x) => x.amount), [25562.5, 25562.5]); assert.equal(r.summary.paidTotal, 51125); assert.equal(r.summary.paidToDate, null, 'one year is not everything ever paid'); assert.equal(r.summary.nextDue, ''); assert.equal(r.current, null);
+});
+// the real layout is unknown, so the reader must cope with others: columns are placed by hand here
+const page = (rows) => [rows.map((r) => ({ chars: r.map(([x, t]) => ({ text: t, x0: x, x1: x + t.length * 4, h: 7 })) }))];
+test('unit statement, other layouts: units before NAV, unsigned charges, serial numbers', () => {
+  const r = parseStatementPages(page([
+    [[10, 'SBI Life Insurance Co. Ltd.']], [[10, 'Unit Statement']], [[10, 'Policy No : 35012345678']],
+    [[10, 'Sr'], [40, 'Description'], [200, 'Date'], [300, 'Units'], [380, 'NAV'], [460, 'Amount'], [540, 'Closing Units']],
+    [[10, '1'], [40, 'Premium Received - Growth Fund'], [200, '05-Jun-2026'], [300, '500.0000'], [380, '40.0000'], [460, '20,000.00'], [540, '1,500.0000']],
+    [[10, '2'], [40, 'Mortality Charge - Growth Fund'], [200, '01-Jul-2026'], [300, '1.0000'], [380, '41.0000'], [460, '41.00'], [540, '1,499.0000']],
+    [[10, '3'], [40, 'Admin Charge - Growth Fund'], [200, '01-Aug-2026'], [300, '2.0000'], [380, '42.0000'], [460, '84.00'], [540, '1,497.0000']],
+    [[10, 'Fund'], [200, 'NAV as on 30-Nov-2026'], [340, 'Units'], [460, 'Value']],
+    [[10, 'Growth Fund'], [200, '45.0000'], [340, '1,497.0000'], [460, '67,365.00']],
+  ]));
+  assert.deepEqual([r.schemes[0].units, r.schemes[0].nav, r.current.value, r.current.date], [1497, 45, 67365, '2026-11-30']);
+  assert.deepEqual(r.premiums, [{ date: '2026-06-05', amount: 20000 }]); assert.equal(r.charges.length, 2); assert.equal(r.verified, true);
+});
+test('unit statement with each figure beside its label', () => {
+  const r = parseStatementPages(page([
+    [[10, 'SBI Life Insurance Company Limited']], [[10, 'Policy Number'], [200, '1K234567890']], [[10, 'Pure Fund']],
+    [[10, 'Closing balance (in units)'], [200, '2,725.56852']], [[10, 'Current NAV'], [200, '16.0500']], [[10, 'Fund Value as on 30/11/2026'], [200, '43,745.37']],
+  ]));
+  assert.equal(r.current.value, 43745.37); assert.equal(r.current.date, '2026-11-30'); assert.equal(r.schemes[0].units, 2725.56852); assert.equal(r.verified, true);
+});
+test('a bank statement with an SBI Life payment is still a bank statement', () => {
+  const r = parseStatementPages(page([[[10, 'State Bank of India'], [200, 'Account Statement']], [[10, 'Date'], [100, 'Description'], [300, 'Debit'], [400, 'Credit'], [500, 'Balance']], [[10, '01 Nov 2026'], [100, 'SBI LIFE INSURANCE CO POLICY NO 1K2'], [300, '25,000.00'], [500, '75,000.00']], [[10, '02 Nov 2026'], [100, 'UPI TEA'], [300, '10.00'], [500, '74,990.00']]]));
+  assert.equal(r.kind, 'bank');
+});
