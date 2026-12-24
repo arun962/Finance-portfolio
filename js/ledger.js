@@ -66,6 +66,34 @@ export function applyStatement(state, key, parsed) {
   return months;
 }
 
+/**
+ * Join a new statement's rows ({date, type, amount}) to an account's history: days the statement covers are replaced;
+ * on its first and last day, rows only the earlier statement had are kept when that one reaches further.
+ */
+export function mergeRows(old = [], rows) {
+  if (!rows.length) return old;
+  const ds = rows.map((c) => c.date).sort(), from = ds[0], to = ds[ds.length - 1], left = [...rows];
+  const before = old.some((c) => c.date < from), after = old.some((c) => c.date > to);
+  const kept = old.filter((c) => {
+    if (c.date < from || c.date > to) return true;
+    const i = left.findIndex((r) => r.date === c.date && r.type === c.type && Math.abs(r.amount - c.amount) < 0.011);
+    if (i >= 0) { left.splice(i, 1); return false; }
+    return (before && c.date === from) || (after && c.date === to);
+  });
+  return [...kept, ...rows].sort((a, b) => (a.date < b.date ? 1 : -1));
+}
+
+/** Money put in during a month, from the joined history: a later statement that covers only part of it cannot lower it. */
+export function refreshAdded(state, key, rows, months) {
+  const L = ensureLedger(state);
+  for (const m of months || []) {
+    const byDay = {};
+    for (const c of rows || []) if (c.type === 'in' && ym(c.date) === m) { const k = /after charges/i.test(c.what || '') ? 'net' : 'gross'; (byDay[c.date] ||= { net: 0, gross: 0 })[k] += c.amount; }
+    const sum = Object.values(byDay).reduce((a, d) => a + (d.gross || d.net), 0); // one premium told by two documents counts once
+    if (sum > 0 && L.months[m]?.[key]) L.months[m][key].added = Math.round(sum * 100) / 100;
+  }
+}
+
 /** Sorted list of months that have any record, plus the current month. */
 export function ledgerMonths(state, todayIso) {
   const L = ensureLedger(state);

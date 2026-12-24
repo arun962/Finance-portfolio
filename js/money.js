@@ -39,13 +39,15 @@ export function setCategory(state, id, cat, all) {
 /**
  * Store a statement's transactions for an account. The statement is the truth for the days it covers: earlier
  * statement rows there are replaced (keeping your categories), and matching SMS / typed entries are absorbed.
+ * On a first or last day shared with another statement, each file may hold only part of the day, so both are kept.
  */
 export function addStatementTxns(state, acct, txns, uid) {
   const list = txns.filter((t) => t.date && t.amount);
   if (!list.length) return 0;
   const dates = list.map((t) => t.date).sort();
   const from = dates[0], to = dates[dates.length - 1];
-  const old = state.txns.filter((t) => t.acct === acct && t.src === 'stmt' && t.date >= from && t.date <= to);
+  const mine = state.txns.filter((t) => t.acct === acct && t.src === 'stmt'), old = mine.filter((t) => t.date >= from && t.date <= to);
+  const before = mine.some((t) => t.date < from), after = mine.some((t) => t.date > to);
   const loose = state.txns.filter((t) => t.acct === acct && t.src !== 'stmt');
   const gone = new Set(old);
   const fresh = list.map((t) => {
@@ -57,6 +59,13 @@ export function addStatementTxns(state, acct, txns, uid) {
     if (i >= 0) { const [o] = loose.splice(i, 1); gone.add(o); return { ...row, cat: o.cat, note: o.note || (o.src === 'hand' ? o.desc : '') }; }
     return row;
   });
+  // what is left in `old` was not in this file; the same amount under another wording is still the same payment
+  const spare = fresh.filter((f) => !mine.some((o) => o.id === f.id));
+  for (const o of old) {
+    if (!((before && o.date === from) || (after && o.date === to))) continue;
+    const i = spare.findIndex((f) => f.date === o.date && near(f.amount, o.amount));
+    if (i >= 0) { spare[i].cat = o.cat; spare.splice(i, 1); } else gone.delete(o);
+  }
   state.txns = [...state.txns.filter((t) => !gone.has(t)), ...fresh];
   markOwnTransfers(state);
   return fresh.length;

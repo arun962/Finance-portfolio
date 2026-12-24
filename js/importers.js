@@ -2,6 +2,8 @@
 // and broker tradebooks. Pure functions (no DOM), so they run in the browser and in Node tests.
 // Nothing personal from a statement (PAN, email, address, mobile) is kept.
 
+import { mergeRows } from './ledger.js';
+
 // ---------- small parsers ----------
 
 /** '₹1,23,456.70', '(500)', '-', '12.5%' -> number (NaN when empty). */
@@ -503,8 +505,7 @@ export function applyImport(state, plan, kind, newId) {
       });
       if (it.invested != null) { h.invested = it.invested; h.costUnknown = false; }
       if (it.ledger?.length) { // this file replaces what an earlier one said about the same dates
-        const ds = it.ledger.map((c) => c.date).sort();
-        h.ledger = [...(h.ledger || []).filter((c) => c.date < ds[0] || c.date > ds[ds.length - 1]), ...it.ledger].sort((a, b) => (a.date < b.date ? 1 : -1));
+        h.ledger = mergeRows(h.ledger, it.ledger);
       }
       if (it.txns && it.txns.length) { h.txns = it.txns; h.startDate = it.startDate || h.startDate; }
       updated++;

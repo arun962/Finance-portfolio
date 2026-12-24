@@ -733,8 +733,8 @@ function updateAccountFrom(key, p, share = 1) {
     if (used && s.contributions) h.invested = Math.round((s.contributions - (s.withdrawn || 0)) * share);
     if (used) h.schemes = p.schemes || [];
     if (p.contribs?.length) { // this statement replaces what an earlier one said about the same dates
-      const ds = [...p.contribs, ...(p.charges || [])].map((c) => c.date).sort(), one = (c, type) => ({ ...c, type, amount: Math.round(c.amount * share * 100) / 100 });
-      h.ledger = [...(h.ledger || []).filter((c) => c.date < ds[0] || c.date > ds[ds.length - 1]), ...p.contribs.map((c) => one(c, 'in')), ...(p.charges || []).map((c) => one(c, 'charge'))].sort((a, b) => (a.date < b.date ? 1 : -1));
+      const one = (c, type) => ({ ...c, type, amount: Math.round(c.amount * share * 100) / 100 });
+      h.ledger = L.mergeRows(h.ledger, [...p.contribs.map((c) => one(c, 'in')), ...(p.charges || []).map((c) => one(c, 'charge'))]);
       const paid = h.ledger.filter((c) => c.type === 'in');
       if (Math.abs(paid.reduce((a, c) => a + c.amount, 0) - h.invested) <= Math.max(2, h.invested * 0.001)) h.txns = paid.map((c) => ({ date: c.date, amount: c.amount, units: 0 })); // complete history: a true yearly return
     }
@@ -781,10 +781,12 @@ function storeStatement(fileName, p, key) {
       const k = exact ? mine.reduce((a, x) => a + x.value, 0) / total : tot === hs.length ? 1 / hs.length : holdingValue(h) / tot;
       months = L.applyStatement(state, `h:${h.id}`, { ...p, months: scaleMonths(p.months, k) });
       updateAccountFrom(`h:${h.id}`, { ...p, schemes: exact ? mine : [] }, k);
+      L.refreshAdded(state, `h:${h.id}`, h.ledger, months);
     }
   } else {
     months = L.applyStatement(state, key, p);
     updateAccountFrom(key, p);
+    if (p.kind === 'nps' || p.kind === 'insurance') L.refreshAdded(state, key, state.holdings.find((h) => `h:${h.id}` === key)?.ledger, months);
   }
   const nT = p.itemised ? M.addStatementTxns(state, key, p.txns, uid) : 0;
   (state.settings.lastStatement ||= {})[stmtLogKey(p)] = todayIso();
