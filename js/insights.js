@@ -28,7 +28,11 @@ export function summary(state) {
   const loans = state.liabilities.reduce((s, l) => s + (+l.outstanding || 0), 0);
   const cardDebt = state.cards.reduce((s, c) => s + (+c.outstanding || 0), 0);
   const byClass = Object.fromEntries(Object.keys(ASSET_CLASSES).map((k) => [k, 0]));
-  for (const h of state.holdings) byClass[h.assetClass || 'alt'] = (byClass[h.assetClass || 'alt'] || 0) + holdingValue(h);
+  for (const h of state.holdings) {
+    const parts = (h.schemes || []).filter((x) => x.value > 0), tot = parts.reduce((a, x) => a + x.value, 0), v = holdingValue(h);
+    if (tot > 0) for (const x of parts) { const c = x.cls || h.assetClass || 'alt'; byClass[c] = (byClass[c] || 0) + (v * x.value) / tot; } // NPS: equity and debt inside one account
+    else byClass[h.assetClass || 'alt'] = (byClass[h.assetClass || 'alt'] || 0) + v;
+  }
   // Portfolio XIRR only over holdings that have dated cash flows, so undated ones don't inflate it.
   const allCfs = [];
   let tracked = 0;

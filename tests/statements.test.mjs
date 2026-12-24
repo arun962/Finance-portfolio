@@ -94,3 +94,31 @@ test('existing layouts still use the table reader and stay consistent', async ()
   assert.equal(r.consistency, 1);
   assert.equal(r.txns.length, 10);
 });
+
+test('NPS statement as Protean prints it: schemes, final value, contributions, charges', async () => {
+  const r = await read('nps-protean.pdf');
+  assert.equal(r.kind, 'nps'); assert.equal(r.tier, 'I'); assert.equal(r.verified, true); assert.deepEqual(r.warnings, []);
+  assert.deepEqual(r.current, { value: 233945.74, date: '2026-12-09' }); assert.equal(r.summary.contributions, 185000);
+  assert.deepEqual(r.schemes.map((x) => [x.name.match(/SCHEME ./)[0], x.cls, x.units]), [['SCHEME E', 'equity', 3012.4417], ['SCHEME C', 'debt', 700.1182], ['SCHEME G', 'debt', 655.9034]]);
+  assert.deepEqual(r.contribs.map((c) => c.amount), [5000, 5000, 5000, 5000], 'two equal payments on one day both count');
+  assert.equal(r.charges[0].amount, 88.5);
+});
+test('NPS CSV, with only the per-scheme ledger, and Tier II', () => {
+  const csv = `NPS Transaction Statement for Tier II Account
+PRAN,'110012345678
+Investment Details- Scheme Wise Summary
+Particulars,References,SBI PENSION FUND SCHEME E - TIER II,SBI PENSION FUND SCHEME G - TIER II
+Scheme wise Value of your Holdings(Investments) (in Rs),E=U*N,5000.00,1200.00
+Total Units,U,100.0000,40.0000
+NAV as on 31-Mar-2026,N,50.0000,30.0000
+Transaction Details
+05-Mar-2026,By Voluntary Contributions,,3750.00,50.0000,75.0000,1250.00,31.2500,40.0000
+31-Mar-2026,Closing Balance,,,,100.0000,,,40.0000`;
+  const r = parseStatementRows(parseCsv(csv));
+  assert.equal(r.tier, 'II'); assert.equal(r.current.value, 6200); assert.equal(r.current.date, '2026-03-31');
+  assert.deepEqual(r.contribs.map((c) => c.amount), [5000]);
+});
+test('a bank statement that mentions a PRAN is still a bank statement', () => {
+  const r = parseStatementRows([['Txn Date', 'Description', 'Debit', 'Credit', 'Balance'], ['1 Nov 2026', 'NPS TRUST PRAN 110012345678 TIER I', '5000.00', '', '20000.00'], ['2 Nov 2026', 'UPI', '100.00', '', '19900.00']]);
+  assert.equal(r.kind, 'bank'); assert.equal(r.txns.length, 2);
+});

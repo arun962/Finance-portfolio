@@ -384,37 +384,142 @@ export function parseEpf(pages) {
 }
 
 // ---------- NPS transaction statement ----------
+// Headings on these statements wrap over several lines and sit away from their figures, so the figures are
+// recognised by their arithmetic: units x NAV = value, and gain = (value - contributed) + withdrawn.
+const LONG_DATE = '(\\d{1,2}[-/ ]+[A-Za-z]{3,9}[-/ ,]+\\d{4}|\\d{1,2}[-/]\\d{1,2}[-/]\\d{4}|[A-Za-z]{3,9} +\\d{1,2},? +\\d{4})';
+const readDate = (t) => toIsoDate(String(t || '').replace(/\s*-\s*/g, '-').replace(/\s+/g, ' ').trim());
+/** Every figure with decimals in a cell, with its sign; percentages and codes like (50009) are left out. */
+function figures(segs) {
+  const out = [];
+  for (const g of segs) {
+    if (/^[-–]$/.test(g.text.trim())) { out.push({ v: 0, x: (g.x0 + g.x1) / 2, x0: g.x0 }); continue; }
+    for (const m of g.text.matchAll(/(\(\s*)?(-\s*)?(\d[\d,]*\.\d+|(?<![\d.])\.\d+)(?![\d.]*\s*%)/g)) {
+      out.push({ v: (m[1] || m[2] ? -1 : 1) * +m[3].replace(/,/g, ''), x: (g.x0 + g.x1) / 2, x0: g.x0 });
+    }
+  }
+  return out;
+}
+const isProduct = (v, u, n) => Math.abs(v - u * n) <= Math.max(0.6, Math.abs(v) * 0.002);
+const schemeClass = (name) => (/SCHEME\s*-?\s*E\b|equity/i.test(name) ? 'equity' : /SCHEME\s*-?\s*A\b|alternat/i.test(name) ? 'alt'
+  : /SCHEME\s*-?\s*(C|G|CG|SG)\b|corporate|govt|government|\bbond/i.test(name) ? 'debt' : '');
+
+function npsSchemes(L) {
+  const start = L.findIndex((l) => /scheme\s*wise\s*summary/i.test(l.text));
+  const stop = L.findIndex((l, i) => i > start && /contribution\s*\/?\s*redemption\s+details|transaction\s+details/i.test(l.text));
+  const from = Math.max(0, start), S = L.slice(from, stop > 0 ? stop : undefined);
+  const rows = S.map((l, i) => ({ i, f: l.date ? [] : figures(l.segs) })).filter((r) => r.f.length && r.f.some((x) => x.v));
+  const build = (A, C, v, u, nav, checked) => {
+    const n = v.f.length, cols = v.f.map((x) => x.x), left = v.f[0].x0, gap = n > 1 ? cols[1] - cols[0] : 160;
+    const names = cols.map(() => []);
+    for (const l of S.slice(start < 0 ? Math.max(0, A.i - 5) : 1, A.i)) for (const g of l.segs) {
+      const x = (g.x0 + g.x1) / 2;
+      if (x < Math.min(left, cols[0]) - gap / 2) continue;
+      const k = cols.reduce((best, cx, j) => (Math.abs(cx - x) < Math.abs(cols[best] - x) ? j : best), 0);
+      if (Math.abs(cols[k] - x) <= gap * 0.6) names[k].push(g.text);
+    }
+    const near = S.slice(A.i, C.i + 3).map((l) => l.segs.filter((g) => g.x1 < left).map((g) => g.text).join(' ')).join(' ');
+    return { schemes: cols.map((_, k) => ({ name: names[k].join(' ').replace(/\s+/g, ' ').trim(), units: u.f[k].v, nav: nav.f[k].v || (u.f[k].v ? v.f[k].v / u.f[k].v : 0), value: v.f[k].v })), label: near, checked };
+  };
+  // one column per scheme: three rows (value, units, NAV)
+  for (let a = 0; a < rows.length; a++) for (let b = a + 1; b < Math.min(rows.length, a + 5); b++) for (let c = b + 1; c < Math.min(rows.length, a + 6); c++) {
+    const [A, B, C] = [rows[a], rows[b], rows[c]], n = A.f.length;
+    if (B.f.length !== n || C.f.length !== n) continue;
+    for (const [v, u, nav] of [[A, B, C], [B, A, C], [C, A, B]]) {
+      if (!v.f.every((x, k) => isProduct(x.v, u.f[k].v, nav.f[k].v))) continue;
+      return build(A, C, v, u, nav, true);
+    }
+  }
+  // one line per scheme
+  const flat = [];
+  rows.forEach(({ i, f }) => {
+    const x = f.map((y) => y.v);
+    for (let k = 0; k + 2 < x.length; k++) for (const [v, u, nav] of [[x[k + 2], x[k], x[k + 1]], [x[k], x[k + 1], x[k + 2]]]) {
+      if (!(v > 0 && u > 0 && nav > 0) || !isProduct(v, u, nav)) continue;
+      const own = S[i].segs.filter((g) => /[A-Za-z]{3}/.test(g.text)).map((g) => g.text).join(' ');
+      if (!/scheme|fund|tier|pension|equity|bond|govt/i.test(own)) return;
+      flat.push({ name: own, units: u, nav, value: v }); return;
+    }
+  });
+  if (flat.length) return { schemes: flat, label: '', checked: true };
+  // figures that do not multiply out: go by the row labels, and have the person check them
+  const by = (re) => rows.find((r) => re.test(S[r.i].text));
+  const u = by(/total\s+units/i), nav = by(/NAV\s+as\s+on/i), v = by(/scheme\s*wise\s+value|value\s+of\s+your|E\s*=\s*U/i);
+  if (u && nav && v && u.f.length === v.f.length && nav.f.length === v.f.length) return build(v, nav, v, u, nav, false);
+  return { schemes: [], label: '', checked: false };
+}
+
 export function parseNps(pages) {
   const text = pagesText(pages);
-  const pran = (text.match(/PRAN\s*[:\-]?\s*(\d{12})/i) || [])[1] || '';
-  const value = labelled(pages, /value\s+of\s+(your\s+)?holdings?(\s*\([^)]*\))?(\s+as\s+on\s+[\w-]+)?|current\s+valuation|total\s+holding\s+value|investment\s+value|total\s+value/i);
-  const contrib = labelled(pages, /total\s+contributions?/i);
-  const asOn = (text.match(/as\s+on\s+(\d{1,2}[-/ ][A-Za-z0-9]{2,9}[-/ ]\d{2,4})/i) || [])[1];
-  const months = {};
-  const seen = new Set();
-  let inContrib = false, sawContrib = false;
-  for (const lines of pages) for (const l of lines) {
-    const segs = segments(l);
-    const t = lineText(segs);
-    if (/contribution.*(details|summary)|details\s+of\s+contribution/i.test(t)) { inContrib = sawContrib = true; continue; }
-    if (/transaction\s+details|scheme\s*[-:]|withdrawal\/?\s*redemption details|holding\s+details/i.test(t) && !/contribution/i.test(t)) inContrib = false;
-    const date = dateIn(segs[0]?.text);
-    if (!date) continue;
-    const nums = segs.filter((s) => isAmount(s.text)).map((s) => amountOf(s.text).value);
-    if (!nums.length) continue;
-    if (sawContrib && !inContrib) continue; // the statement has a contribution table: count only that
-    if (!inContrib && !/contribution|voluntary|by\s+contr/i.test(t)) continue;
-    if (!inContrib && nums.length >= 3) continue; // per-scheme rows (amount, NAV, units) would double count
-    const amt = nums[nums.length - 1];
-    const k = `${date}:${amt}`;
-    if (seen.has(k)) continue;
-    seen.add(k);
-    const rec = (months[ym(date)] ||= { added: 0 });
-    rec.added += amt;
+  const L = pages.flat().map((l) => { const segs = segments(l); return { segs, text: lineText(segs) }; }).filter((l) => l.segs.length);
+  L.forEach((l, i) => { // a narrow date column can break "11-Apr-" / "2026"
+    l.date = dateIn(l.segs[0].text);
+    const nx = L[i + 1]?.segs[0];
+    if (!l.date && /^\d{1,2}-[A-Za-z]{3}-?$/.test(l.segs[0].text.trim()) && nx && /^\d{4}$/.test(nx.text.trim())) l.date = readDate(`${l.segs[0].text.trim().replace(/-$/, '')}-${nx.text.trim()}`);
+  });
+  const pran = (text.match(/(?:PRAN|Permanent\s+Retirement\s+Account\s+(?:No|Number))\.?\s*(?:\(PRAN\))?[\s:'\-]*(\d{12})/i) || [])[1] || '';
+  const tier = /tier\s*-?\s*(II|2)\b/i.test((text.match(/statement[^\n]*tier\s*-?\s*(?:II|I|2|1)\b/i) || text.match(/tier\s*-?\s*(?:II|I|2|1)\b/i) || [''])[0]) ? 'II' : 'I';
+
+  const found = npsSchemes(L);
+  const schemes = found.schemes.filter((x) => x.value > 0).map((x) => ({ ...x, cls: schemeClass(x.name) }));
+  const schemeTotal = Math.round(schemes.reduce((a, x) => a + x.value, 0) * 100) / 100;
+
+  // Investment summary: value, (number), contributed, withdrawn, gain; possibly spread over two or three lines
+  let sum = null;
+  const s0 = Math.max(0, L.findIndex((l) => /investment\s+summary/i.test(l.text)));
+  for (let w = 1; w <= 3 && !sum; w++) for (let i = s0; i + w <= Math.min(L.length, s0 + 45) && !sum; i++) {
+    if (L.slice(i, i + w).some((l) => l.date)) continue;
+    const f = L.slice(i, i + w).flatMap((l) => figures(l.segs)).sort((a, b) => a.x - b.x).map((x) => x.v);
+    for (let k = 0; k + 3 < f.length; k++) if (f[k] > 0 && f[k + 1] > 0 && f[k + 2] >= 0 && Math.abs(f[k + 3] - (f[k] - f[k + 1] + f[k + 2])) < 1) { sum = { value: f[k], contributions: f[k + 1], withdrawn: f[k + 2], gain: f[k + 3] }; break; }
   }
-  const date = toIsoDate(asOn) || '';
-  if (value && date) (months[ym(date)] ||= { added: 0 }).end = value.value;
-  return { kind: 'nps', pran, months, summary: { value: value?.value ?? null, contributions: contrib?.value ?? null, date }, current: value ? { value: value.value, date } : null };
+  const value = schemeTotal || sum?.value || labelled(pages, /value\s+of\s+(your\s+)?holdings?(\s*\([^)]*\))?(\s+as\s+on\s+[\w-]+)?|current\s+valuation|total\s+holding\s+value|investment\s+value|total\s+value/i)?.value || null;
+  const contributions = sum?.contributions ?? labelled(pages, /total\s+contributions?/i)?.value ?? null;
+
+  // rows: the contribution table when there is one, else the per-scheme ledger
+  const contribs = [], charges = [];
+  let part = '', sawTable = false, closing = '';
+  const push = (date, what, amount) => { if (amount) contribs.push({ date, what: what.replace(/\s+/g, ' ').trim(), amount: Math.round(amount * 100) / 100 }); };
+  const ledger = [];
+  L.forEach((l, i) => {
+    if (!l.date) {
+      if (/contribution\s*\/?\s*redemption\s+details|details\s+of\s+contribution|contribution\s+details/i.test(l.text)) { part = 'table'; sawTable = true; }
+      else if (/transaction\s+details/i.test(l.text)) part = 'ledger';
+      return;
+    }
+    let f = figures(l.segs).map((x) => x.v), words = l.segs.map((g) => g.text).join(' ').replace(DATE_AT_START, '');
+    for (let k = i + 1; k < Math.min(L.length, i + 3) && !L[k].date; k++) { // the rest of a row that wrapped
+      if (/details|summary|\bdate\b/i.test(L[k].text)) break;
+      if (!f.length) f = figures(L[k].segs).map((x) => x.v);
+      words += ` ${L[k].segs.filter((g) => /[A-Za-z]/.test(g.text)).map((g) => g.text).join(' ')}`;
+    }
+    if (/closing\s+balance/i.test(words)) { closing = l.date; return; }
+    if (!f.length || /opening\s+balance/i.test(words)) return;
+    const out = /withdraw|redempt|exit|refund|switch\s*out/i.test(words) ? -1 : 1;
+    const what = (l.segs.slice(1).find((g) => /[A-Za-z]{3}/.test(g.text))?.text || words).trim();
+    if (part === 'table') { push(l.date, what, out * Math.abs(f[f.length - 1])); return; }
+    if (/billing|charge|trustee|reimburse/i.test(words)) { charges.push({ date: l.date, what, amount: Math.abs(f[0]) }); return; }
+    if (/contribution|voluntary|withdraw|redempt/i.test(words)) ledger.push({ date: l.date, what, f, out });
+  });
+  if (!sawTable || !contribs.length) for (const r of ledger) {
+    let tot = 0, hit = false;
+    for (let k = 0; k + 2 < r.f.length; k++) if (isProduct(r.f[k], r.f[k + 2], r.f[k + 1])) { tot += Math.abs(r.f[k]); hit = true; k += 2; }
+    push(r.date, r.what, r.out * (hit ? tot : Math.abs(r.f[r.f.length - 1])));
+  }
+
+  const navOn = (found.label.match(new RegExp(`NAV\\s+as\\s+on\\s+${LONG_DATE}`, 'i')) || text.match(new RegExp(`NAV\\s+as\\s+on\\s+${LONG_DATE}`, 'i')) || [])[1];
+  const asOn = (text.match(new RegExp(`as\\s+on\\s*${LONG_DATE}`, 'i')) || [])[1];
+  const made = (text.match(new RegExp(`(?:generation|statement)\\s+date\\s*:?\\s*${LONG_DATE}`, 'i')) || [])[1];
+  const date = readDate(navOn) || closing || readDate(asOn) || readDate(made) || '';
+  const months = {};
+  for (const c of contribs) { const r = (months[ym(c.date)] ||= { added: 0 }); if (c.amount > 0) r.added = Math.round((r.added + c.amount) * 100) / 100; else r.withdrawn = (r.withdrawn || 0) - c.amount; }
+  if (value && date) (months[ym(date)] ||= { added: 0 }).end = value;
+  return {
+    kind: 'nps', pran, tier, months, schemes, contribs, charges,
+    verified: !!(schemes.length && found.checked && (!sum || Math.abs(schemeTotal - sum.value) <= Math.max(1, sum.value * 0.003))),
+    clash: !!(schemes.length && !found.checked) || !!(schemes.length && sum && Math.abs(schemeTotal - sum.value) > Math.max(1, sum.value * 0.003)),
+    summary: { value, contributions, withdrawn: sum?.withdrawn ?? null, date },
+    current: value ? { value, date } : null,
+    ...(value && contribs.length ? {} : { sample: maskSample(pages) }),
+  };
 }
 
 // ---------- insurance documents (SBI Life unit statement / receipt, LIC premium statement) ----------
@@ -455,10 +560,11 @@ export function parseInsurance(pages) {
 export function detectKind(text) {
   if (/CAMSCASWS|KFINCASWS|consolidated\s+account\s+(statement|summary)/i.test(text) && /folio/i.test(text)) return 'cas';
   if (/consolidated\s+account\s+statement/i.test(text) && /\b(NSDL|CDSL)\b/.test(text)) return 'cas';
+  if (/\bPRAN\b|permanent\s+retirement\s+account/i.test(text) && /scheme\s*wise|holdings?\s*\(\s*investments?\s*\)|NPS[\s-]*(transaction|holding|account)?\s*statement|pension\s+fund\s+scheme|scheme\s+(preference|choice)|statement\s+for\s+tier|transaction\s+statement/i.test(text)) return 'nps';
   if (/total\s+(amount\s+)?due/i.test(text) && /min(imum)?\.?\s+(amount\s+)?due/i.test(text)) return 'card';
   if (/provident\s+fund|EPFO|member\s+passbook/i.test(text) && /(wage|contribution|employee\s+share|ee\s+share)/i.test(text)) return 'epf';
-  if (/\bPRAN\b/i.test(text) && /(NPS|national\s+pension|tier\s*-?\s*i)/i.test(text)) return 'nps';
   if (/policy\s*(no|number)/i.test(text) && /(premium|fund\s+value|surrender|sum\s+assured)/i.test(text)) return 'insurance';
+  if (/\bPRAN\b/i.test(text) && /national\s+pension|tier\s*-?\s*i/i.test(text) && !/(debit|withdrawal)[\s\S]{0,60}balance/i.test(text)) return 'nps';
   if (/balance/i.test(text) && /(debit|withdraw|credit|deposit|narration|particulars)/i.test(text)) return 'bank';
   const dated = text.split('\n').filter((l) => /^\s*\d{1,2}[-/. ][A-Za-z0-9]{1,9}[-/. ,]+\d{2,4}\b/.test(l) && /\d\.\d{2}\s*(Cr|Dr|CR|DR)?\s*$/.test(l)).length;
   if (dated >= 3 && /(account|a\/c|statement|savings|bank)/i.test(text)) return 'bank';
@@ -505,6 +611,12 @@ export function parseStatementPages(pages) {
 
 /** Parse spreadsheet / CSV rows (bank statements exported as Excel). */
 export function parseStatementRows(rows, nameHint = '') {
+  if (detectKind(rows.map((r) => r.join('  ')).join('\n')) === 'nps') { // the NPS site's CSV: each cell becomes a positioned piece of text
+    const lines = rows.map((r) => ({ chars: r.map((c, i) => ({ text: String(c ?? '').trim(), x0: i * 1000, x1: i * 1000 + 10, h: 7 })).filter((c) => c.text) })).filter((l) => l.chars.length);
+    const out = parseNps([lines]);
+    out.warnings = warningsFor(out);
+    return out;
+  }
   const tbl = tableFromRows(rows);
   if (!tbl) return null;
   const head = rows.slice(0, 25).map((r) => r.join(' ')).join('\n') + ' ' + nameHint;
@@ -523,6 +635,7 @@ function warningsFor(p) {
   if (p.kind === 'card' && p.summary.bill == null) w.push('The total amount due was not found on this bill; enter it by hand.');
   if (p.kind === 'epf' && !p.current) w.push('No balance rows were recognised in this passbook.');
   if (p.kind === 'nps' && !p.current) w.push('The holding value was not found; enter it from the NPS app.');
+  if (p.kind === 'nps' && p.clash) w.push('The scheme figures do not fully agree with each other. Compare them with the statement before saving.');
   if (p.kind === 'insurance' && !p.current && !p.premiums?.length) w.push('Neither a fund value nor premium payments were found in this document.');
   return w;
 }

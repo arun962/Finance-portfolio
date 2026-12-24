@@ -353,6 +353,10 @@ const GROUPS = [
   ['Mutual funds', ['mutual_fund']], ['Stocks & ETFs', ['stock', 'etf']], ['Retirement (EPF, PPF, NPS)', ['epf', 'ppf', 'nps']],
   ['Deposits & savings', ['fd', 'rd', 'cash', 'bond']], ['Insurance policies', ['insurance']], ['Gold, property & other', ['gold', 'real_estate', 'crypto', 'other']],
 ];
+const schemeName = (n) => (n.match(/SCHEME\s*-?\s*([A-Z]{1,2})\b/i) ? ({ E: 'Equity (E)', C: 'Corporate debt (C)', G: 'Government bonds (G)', A: 'Alternatives (A)' }[n.match(/SCHEME\s*-?\s*([A-Z]{1,2})\b/i)[1].toUpperCase()] || n) : n || 'Scheme');
+const unitsNav = (x) => `${(+x.units).toLocaleString('en-IN', { maximumFractionDigits: 4 })} units × ${money(x.nav, 4)}`;
+const npsDetail = (h) => `${h.schemes?.length ? `<ul class="list small">${h.schemes.map((x) => `<li><div class="grow"><b>${esc(schemeName(x.name))}</b><div class="muted">${unitsNav(x)}</div></div><b>${money(x.value)}</b></li>`).join('')}</ul>` : ''}
+  ${h.ledger?.length ? `<details class="small"><summary>${plural(h.ledger.length, 'NPS transaction')}</summary><ul class="list">${h.ledger.map((c) => `<li><div class="grow">${esc(c.what)}<div class="muted">${fmtDate(c.date)}</div></div><b>${c.type === 'charge' ? `Charge ${money(c.amount, 2)}` : money(c.amount)}</b></li>`).join('')}</ul></details>` : ''}`;
 function holdingRow(h, assets) {
   const v = holdingValue(h), inv = +h.invested || 0, g = v - inv, x = holdingXirr(h);
   const sub = [h.account, h.folio ? `folio ${h.folio}` : '', h.maturityDate ? `matures ${fmtDate(h.maturityDate)}` : '', h.premiumDue ? `premium ${fmtDate(h.premiumDue)}` : ''].filter(Boolean).join(' · ');
@@ -361,6 +365,7 @@ function holdingRow(h, assets) {
       <div class="r"><b>${money(v)}</b><div class="small ${signCls(g)}">${h.type === 'cash' ? '' : hasCost(h) ? `${g >= 0 ? '+' : ''}${pct((g / inv) * 100)}` : '<span class="muted">cost unknown</span>'}</div></div></summary>
     <div class="facts">${+h.units ? fact('Units', (+h.units).toLocaleString('en-IN', { maximumFractionDigits: 3 })) : ''}${+h.price ? fact('Price / NAV', money(h.price, 2) + (h.navDate ? ` <span class="muted small">${fmtDate(h.navDate)}</span>` : '')) : ''}
       ${hasCost(h) ? fact('Invested', money(inv)) + fact('Gain', `<span class="${signCls(g)}">${money(g)}</span>`) + fact('Yearly return', pct(x)) : ''}${fact('Share of total', assets ? pct((v / assets) * 100) : '—')}</div>
+    ${h.type === 'nps' ? npsDetail(h) : ''}
     ${h.costUnknown ? '<div class="small muted">No buy cost on record, so the gain shows as zero. Import your broker\'s holdings report or edit the holding to add it.</div>' : ''}
     <div class="toolbar" style="margin-top:8px">${h.type === 'insurance' ? `<button class="btn small" data-action="premium-paid" data-id="${h.id}">Premium paid</button>` : ''}<button class="btn small" data-action="buy-holding" data-id="${h.id}">+ Add money</button><button class="btn small" data-action="edit-holding" data-id="${h.id}">Edit</button><button class="btn small danger" data-action="del-holding" data-id="${h.id}">Delete</button></div>
   </details></li>`;
@@ -498,7 +503,7 @@ const APP_SOURCES = [
   { id: 'canara', icon: '🏦', name: 'Canara Bank (ai1)', log: 'bank:Canara Bank', steps: ['Open <b>Canara ai1</b> → <b>Accounts</b> → your account → <b>Statement</b>.', 'Choose the period (last month) and <b>Download</b> the PDF. If it is protected, the app tries the usual passwords for you.', 'Come back and tap <b>Pick files</b>.'] },
   { id: 'card', icon: '💳', name: 'SBI credit card bills', log: 'card:', steps: ['Open the <b>SBI Card</b> app → <b>Statements</b> → pick the month → <b>Download</b>. The same PDF also arrives by email each month.', 'It is password-protected; the password rule is printed in the statement email.', 'Pick it here. Do this for each card; the bill, due date and spends by category are read.'] },
   { id: 'epf', icon: '🏢', name: 'EPF passbook', log: 'epf:', steps: ['Open <b>UMANG</b> → EPFO → <b>View Passbook</b> → your member ID → <b>Download</b>. Or sign in at <b>passbook.epfindia.gov.in</b> and download the passbook PDF.', 'Pick it here. Every month\'s contribution is recorded separately.'] },
-  { id: 'nps', icon: '🧓', name: 'NPS (Protean)', log: 'nps:', steps: ['Open the <b>NPS by Protean</b> app → <b>Transaction statement</b>, choose the period, download (or email) the PDF.', 'Pick it here. Value and each month\'s contribution are read.'] },
+  { id: 'nps', icon: '🧓', name: 'NPS (Protean)', log: 'nps:', steps: ['Open the <b>NPS by Protean</b> app → <b>Transaction statement</b>, choose the period, download (or email) the PDF.', 'Pick it here. The value and units of each scheme, and every contribution, are read.'] },
   { id: 'sbilife', icon: '🛡️', name: 'SBI Life (Smart Care)', log: 'insurance:SBI Life', steps: ['Open <b>SBI Life Smart Care</b> → your policy → <b>Unit statement</b> (for ULIPs) or <b>Premium paid certificate</b> → download the PDF.', 'Pick it here. Fund value, next due date and premiums are read.'] },
   { id: 'lic', icon: '🛡️', name: 'LIC (LIC Digital)', log: 'insurance:LIC', steps: ['Open <b>LIC Digital</b> → your policy → <b>Premium paid statement</b> or <b>Policy status</b> → download the PDF.', 'Pick it here. Premiums, due date and sum assured are read.'] },
   { id: 'groww', icon: '📈', name: 'Groww stocks & mutual funds', log: 'groww', steps: ['Open <b>Groww</b> → profile → <b>Reports</b>.', 'Download the <b>Stocks holdings</b> and the <b>Mutual funds holdings</b> statements (.xlsx).', 'Pick each here. Holdings are updated, not added twice.'] },
@@ -508,12 +513,14 @@ let stmt = null; // {fileName, parsed, target}
 const STMT_TYPES = { bank: ['cash'], epf: ['epf'], nps: ['nps'], insurance: ['insurance'] };
 const stmtLogKey = (p) => `${p.kind}:${p.bank || p.issuer || p.insurer || ''}`;
 
+const tierOf = (h) => h.tier || (/tier\s*-?\s*(II|2)\b/i.test(h.name) ? 'II' : 'I');
+const npsParts = (p) => state.holdings.filter((h) => h.type === 'nps' && tierOf(h) === (p.tier || 'I'));
 function stmtTargets(p) {
   if (p.kind === 'card') return state.cards.map((c) => ({ key: `c:${c.id}`, name: c.name, match: !!p.last4 && c.last4 === p.last4 }));
-  const hs = state.holdings.filter((h) => (STMT_TYPES[p.kind] || []).includes(h.type));
+  const hs = p.kind === 'nps' ? npsParts(p) : state.holdings.filter((h) => (STMT_TYPES[p.kind] || []).includes(h.type));
   const out = hs.map((h) => ({ key: `h:${h.id}`, name: h.name,
     match: (!!p.last4 && h.last4 === p.last4) || (!!p.policyNo && h.policyNo === p.policyNo) || (!!p.pran && h.pran === p.pran) || (!!p.memberId && h.memberId === p.memberId) }));
-  if (p.kind === 'nps' && hs.length > 1) out.unshift({ key: 'nps:all', name: `All NPS parts together (${hs.length}), split as today`, match: !out.some((o) => o.match) });
+  if (p.kind === 'nps' && hs.length > 1) out.unshift({ key: 'nps:all', name: `All NPS parts together (${hs.length})`, match: true });
   return out;
 }
 function defaultTarget(p) {
@@ -528,7 +535,7 @@ function newAccountName(p) {
   if (p.kind === 'bank') return `${p.bank || 'Bank'} savings${p.last4 ? ` ••${p.last4}` : ''}`;
   if (p.kind === 'card') return `${p.issuer || 'Credit card'}${p.last4 ? ` ••${p.last4}` : ''}`;
   if (p.kind === 'epf') return 'EPF';
-  if (p.kind === 'nps') return 'NPS Tier I';
+  if (p.kind === 'nps') return `NPS Tier ${p.tier || 'I'}`;
   return `${p.insurer || 'Insurance'} policy${p.policyNo ? ` ${p.policyNo}` : ''}`;
 }
 
@@ -581,6 +588,7 @@ function canAutoSave(p) {
   const t = stmtTargets(p), known = t.some((x) => x.match);
   if (p.kind === 'bank') return known && !!p.current && p.txns.length > 1 && p.consistency >= 0.99;
   if (p.kind === 'card') return known && p.summary.bill != null && !!p.summary.dueDate && p.txns.length > 0;
+  if (p.kind === 'nps' && !p.verified) return false;
   if (p.kind === 'epf' || p.kind === 'nps') return !!p.current && (known || t.length === 1);
   return p.kind === 'insurance' && known;
 }
@@ -628,7 +636,9 @@ function stmtSummaryHtml(p) {
   if (p.kind === 'bank') return li('Bank', esc(p.bank || '—')) + li('Account ending', esc(p.last4 || '—')) + li('Transactions', p.txns.length) + li('Closing balance', p.current ? `${money(p.current.value, 2)} <small class="muted">on ${fmtDate(p.current.date)}</small>` : null);
   if (p.kind === 'card') return li('Card ending', esc(p.last4 || '—')) + li('Total due', money(s.bill, 2)) + li('Minimum due', money(s.minDue, 2)) + li('Pay by', s.dueDate ? fmtDate(s.dueDate) : null) + li('Spent this bill', money(s.spend)) + li('Credit limit', s.limit ? money(s.limit) : null);
   if (p.kind === 'epf') return li('Balance', money(s.balance)) + li('Your share', money(s.employee)) + li("Employer's share", money(s.employer)) + li('Months', Object.keys(p.months).length);
-  if (p.kind === 'nps') return li('PRAN', p.pran ? `••${esc(p.pran.slice(-4))}` : null) + li('Value', s.value != null ? `${money(s.value, 2)} <small class="muted">${s.date ? `on ${fmtDate(s.date)}` : ''}</small>` : null) + li('Total contributed', s.contributions != null ? money(s.contributions) : null);
+  if (p.kind === 'nps') return li('PRAN', p.pran ? `••${esc(p.pran.slice(-4))}` : null) + li('Value', s.value != null ? `${money(s.value, 2)} <small class="muted">${s.date ? `on ${fmtDate(s.date)}` : ''}</small>` : null) + li('Total contributed', s.contributions != null ? money(s.contributions) : null)
+    + (p.schemes || []).map((x) => li(`${esc(schemeName(x.name))}<div class="muted small">${unitsNav(x)}</div>`, money(x.value, 2))).join('')
+    + li('Contributions in this file', p.contribs?.length ? `${p.contribs.length}, ${money(p.contribs.reduce((a, c) => a + c.amount, 0))}` : 'none found');
   return li('Insurer', esc(p.insurer || '—')) + li('Policy', esc(p.policyNo || '—')) + li('Fund value', s.fundValue != null ? money(s.fundValue, 2) : null) + li('Next premium due', s.nextDue ? fmtDate(s.nextDue) : null) + li('Sum assured', s.sumAssured ? money(s.sumAssured) : null) + li('Premiums in this document', p.premiums?.length ? money(p.premiums.reduce((a, x) => a + x.amount, 0)) : null);
 }
 function stmtMonthsHtml(p) {
@@ -676,7 +686,7 @@ function createAccountFor(p) {
   let h;
   if (p.kind === 'bank') h = { ...base, name: newAccountName(p), type: 'cash', assetClass: 'cash', account: p.bank || '', last4: p.last4 || '', value: 0, invested: 0 };
   else if (p.kind === 'epf') h = { ...base, name: 'EPF', type: 'epf', assetClass: 'debt', account: 'EPFO', memberId: p.memberId || '', value: 0, invested: (s.employee || 0) + (s.employer || 0) };
-  else if (p.kind === 'nps') h = { ...base, name: 'NPS Tier I', type: 'nps', assetClass: 'equity', account: 'NPS', pran: p.pran || '', value: 0, invested: s.contributions || 0 };
+  else if (p.kind === 'nps') h = { ...base, name: newAccountName(p), type: 'nps', assetClass: 'equity', account: 'NPS', tier: p.tier || 'I', pran: p.pran || '', value: 0, invested: s.contributions || 0 };
   else h = { ...base, name: newAccountName(p), type: 'insurance', assetClass: s.fundValue != null ? 'equity' : 'debt', account: p.insurer || '', policyNo: p.policyNo || '', policyKind: s.fundValue != null ? 'ulip' : 'endowment',
     value: 0, invested: (p.premiums || []).reduce((a, x) => a + x.amount, 0), premium: s.premium || 0, premiumFreq: 12, premiumDue: '', sumAssured: s.sumAssured || 0 };
   state.holdings.push(h); return `h:${h.id}`;
@@ -706,8 +716,21 @@ function updateAccountFrom(key, p, share = 1) {
   if (p.pran && !h.pran) h.pran = p.pran;
   if (p.policyNo && !h.policyNo) h.policyNo = p.policyNo;
   if (p.memberId && !h.memberId) h.memberId = p.memberId;
-  if (cur && newer(h)) { h.value = Math.round(cur.value * share * 100) / 100; h.units = 0; h.updatedAt = cur.date || todayIso(); }
-  if (p.kind === 'nps' && s.contributions) h.invested = Math.round(s.contributions * share);
+  // a value typed by hand in the last few days gives way to the statement, whose date is always a little behind
+  const used = !!cur && (newer(h) || (p.kind === 'nps' && !h.schemes?.length && F.daysBetween(cur.date, h.updatedAt) <= 10));
+  if (cur && !used && p.kind === 'nps') toast(`This NPS statement is older than the value you have, so the value was kept.`);
+  if (used) { h.value = Math.round(cur.value * share * 100) / 100; h.units = 0; h.updatedAt = cur.date || todayIso(); }
+  if (p.kind === 'nps') {
+    h.tier = p.tier || 'I';
+    if (used && s.contributions) h.invested = Math.round((s.contributions - (s.withdrawn || 0)) * share);
+    if (used) h.schemes = p.schemes || [];
+    if (p.contribs?.length) { // this statement replaces what an earlier one said about the same dates
+      const ds = [...p.contribs, ...(p.charges || [])].map((c) => c.date).sort(), one = (c, type) => ({ ...c, type, amount: Math.round(c.amount * share * 100) / 100 });
+      h.ledger = [...(h.ledger || []).filter((c) => c.date < ds[0] || c.date > ds[ds.length - 1]), ...p.contribs.map((c) => one(c, 'in')), ...(p.charges || []).map((c) => one(c, 'charge'))].sort((a, b) => (a.date < b.date ? 1 : -1));
+      const paid = h.ledger.filter((c) => c.type === 'in');
+      if (Math.abs(paid.reduce((a, c) => a + c.amount, 0) - h.invested) <= Math.max(2, h.invested * 0.001)) h.txns = paid.map((c) => ({ date: c.date, amount: c.amount, units: 0 })); // complete history: a true yearly return
+    }
+  }
   if (p.kind === 'epf' && s.employee != null) h.invested = Math.max(+h.invested || 0, 0) || (s.employee + s.employer);
   if (p.kind === 'insurance') {
     if (s.nextDue && (!h.premiumDue || s.nextDue > h.premiumDue)) h.premiumDue = s.nextDue;
@@ -729,12 +752,15 @@ function storeStatement(fileName, p, key) {
   p.itemised = !!p.txns?.length;
   let months;
   if (key === 'nps:all') {
-    const hs = state.holdings.filter((h) => h.type === 'nps');
-    const tot = hs.reduce((a, h) => a + holdingValue(h), 0) || hs.length;
+    const hs = npsParts(p), tot = hs.reduce((a, h) => a + holdingValue(h), 0) || hs.length;
+    // the statement says how much is in equity and in debt; use that when each part is one of them
+    const sch = p.schemes || [], total = sch.reduce((a, x) => a + x.value, 0), clsOf = (x) => x.cls || 'equity';
+    const exact = total > 0 && sch.every((x) => hs.filter((h) => h.assetClass === clsOf(x)).length === 1);
     for (const h of hs) {
-      const k = tot === hs.length ? 1 / hs.length : holdingValue(h) / tot;
+      const mine = sch.filter((x) => clsOf(x) === h.assetClass);
+      const k = exact ? mine.reduce((a, x) => a + x.value, 0) / total : tot === hs.length ? 1 / hs.length : holdingValue(h) / tot;
       months = L.applyStatement(state, `h:${h.id}`, { ...p, months: scaleMonths(p.months, k) });
-      updateAccountFrom(`h:${h.id}`, p, k);
+      updateAccountFrom(`h:${h.id}`, { ...p, schemes: exact ? mine : [] }, k);
     }
   } else {
     months = L.applyStatement(state, key, p);
@@ -1397,7 +1423,7 @@ async function readFile(file) {
   const rows = name.endsWith('.xlsx') ? await I.readXlsx(await file.arrayBuffer()) : name.endsWith('.xls') ? await readXlsLike(file) : I.parseCsv(await file.text());
   if (!rows.length) throw new Error('the file looks empty');
   const st = St.parseStatementRows(rows, file.name);
-  if (st && st.txns.length) return openStatement(file.name, st);
+  if (st && (st.txns?.length || st.kind === 'nps')) return openStatement(file.name, st);
   openHoldings({ fileName: file.name, source: guessSource(file.name), rows, ...I.detectTableKind(rows) });
 }
 

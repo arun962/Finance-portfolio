@@ -167,3 +167,52 @@ def odd_bank(c):
         if bal: cells.append((565, bal, 'r'))
         row(c, y, cells); y -= 15
 pdf('odd-bank-statement.pdf', odd_bank, password='43210150890')  # SBI e-mail rule: mobile last 5 + DOB DDMMYY (mobile ...43210, DOB 15-08-1990)
+
+# ---------- NPS as Protean really prints it: wrapped headings, value per scheme = units x NAV, month-first dates ----------
+def nps_real(c):
+    def L(y, cells, size=6.5): row(c, y, cells, size)
+    L(810, [(200, 'NPS Transaction Statement for Tier I Account', 'l')], 10)
+    L(792, [(30, 'Statement Generation Date : December 10, 2026 08:27 PM', 'l'), (330, 'Statement Period : April 01, 2026 to December 09, 2026', 'l')])
+    L(780, [(30, 'PRAN', 'l'), (120, '110012345678', 'l'), (330, 'Scheme Choice - ACTIVE CHOICE', 'l')])
+    L(768, [(30, 'Scheme 1', 'l'), (120, 'SBI PENSION FUND SCHEME E - TIER I', 'l'), (330, '75.00%', 'l')])
+    L(745, [(30, 'Investment Summary', 'l')], 9)
+    heads = [['Value of your', 'Holdings(Investments)', 'as on December 09,', '2026 (in Rs)', '(A)'], ['No of', 'Contributions'], ['Total Contribution', 'in your account as', 'on December 09,', '2026 (in Rs)', '(B)'],
+             ['Total Withdrawal', 'as on December', '09, 2026 (in Rs)', '(C)'], ['Total Notional', 'Gain/Loss as on', 'December 09,', '2026 (in Rs)', 'D=(A-B)+C'], ['Withdrawal/ deduction in', 'units towards intermediary', 'charges (in Rs)', 'E'], ['Return on Investment', '(XIRR)']]
+    xs = [30, 120, 175, 255, 335, 410, 505]
+    for x, h in zip(xs, heads):
+        for k, w in enumerate(h): L(732 - 8 * k, [(x, w, 'l')])
+    e, cc, g = 3012.4417, 700.1182, 655.9034
+    ne, nc, ng = 58.4381, 44.0621, 41.2495
+    ve, vc, vg = round(e * ne, 2), round(cc * nc, 2), round(g * ng, 2)
+    tot = round(ve + vc + vg, 2)
+    inr = lambda v: (lambda s: s)(f'{v:,.2f}') if v < 1e5 else f'{int(v)//100000},{int(v)%100000//1000:02d},{int(v)%1000:03d}.{round(v*100)%100:02d}'
+    con = 185000.00
+    L(686, [(30, 'Rs ' + inr(tot), 'l'), (130, '37', 'l'), (175, 'Rs ' + inr(con), 'l'), (255, 'Rs 0.00', 'l'), (335, 'Rs ' + inr(round(tot - con, 2)), 'l'), (410, 'Rs 212.40', 'l'), (505, '11.82%', 'l')], 7)
+    L(660, [(30, 'Investment Details - Scheme Wise Summary', 'l')], 9)
+    cx = [290, 390, 490]
+    for x, k in zip(cx, 'ECG'):
+        L(646, [(x, 'SBI PENSION FUND', 'l')]); L(638, [(x, f'SCHEME {k} - TIER I', 'l')])
+    L(642, [(30, 'Particulars', 'l'), (200, 'References', 'l')])
+    L(624, [(30, 'Scheme wise Value of your', 'l')]); L(620, [(200, 'E=U*N', 'l')] + [(x + 60, inr(v), 'r') for x, v in zip(cx, (ve, vc, vg))]); L(616, [(30, 'Holdings(Investments) (in Rs)', 'l')])
+    L(602, [(30, 'Total Units', 'l'), (200, 'U', 'l')] + [(x + 60, f'{v:,.4f}', 'r') for x, v in zip(cx, (e, cc, g))])
+    L(588, [(30, 'NAV as on 09-Dec-2026', 'l'), (200, 'N', 'l')] + [(x + 60, f'{v:.4f}', 'r') for x, v in zip(cx, (ne, nc, ng))])
+    L(565, [(30, 'Contribution/Redemption Details during the selected period', 'l')], 9)
+    L(552, [(30, 'Date', 'l'), (90, 'Particulars', 'l'), (200, 'Uploaded By', 'l'), (390, 'Employee', 'l'), (450, "Employer's", 'l'), (530, 'Total', 'l')]); L(544, [(390, 'Contribution(Rs)', 'l'), (450, 'Contribution(Rs)', 'l'), (530, '(Rs)', 'l')])
+    y = 530
+    for d, w, by, a, b in [('06-Oct-2026', 'For September, 2026', 'Acme Technologies Private Limited (50009)', 2500, 2500), ('06-Oct-2026', 'For August, 2026', 'Acme Technologies Private Limited (50009)', 2500, 2500), ('05-Nov-2026', 'By Voluntary Contributions', 'eNPS - Online (50006)', 5000, 0), ('05-Dec-2026', 'By Voluntary Contributions', 'eNPS - Online (50006)', 5000, 0)]:
+        L(y, [(30, d, 'l'), (90, w, 'l'), (200, by, 'l'), (430, f'{a:,.2f}', 'r'), (500, f'{b:,.2f}', 'r'), (560, f'{a + b:,.2f}', 'r')]); y -= 12
+    L(y - 12, [(30, 'Transaction Details', 'l')], 9)
+    y -= 26
+    for x, k in zip([245, 355, 465], 'ECG'): L(y, [(x, f'SBI PENSION FUND SCHEME {k} - TIER I', 'l')], 5)
+    L(y, [(180, 'Withdrawal/ deduction', 'l')], 5); y -= 8
+    L(y, [(30, 'Date', 'l'), (80, 'Particulars', 'l'), (180, 'towards charges (Rs)', 'l')] + [(x + o, t, 'l') for x in (245, 355, 465) for o, t in ((0, 'Amount (Rs)'), (42, 'NAV (Rs)'), (78, 'Units'))], 5); y -= 12
+    def tx(d, w, ch, cells):
+        nonlocal y
+        L(y, [(30, d, 'l'), (80, w, 'l')] + ([(180, ch, 'l')] if ch else []) + [(x + o, t, 'l') for x, tr in zip((245, 355, 465), cells) for o, t in zip((0, 42, 78), tr) if t], 5); y -= 11
+    tx('01-Apr-2026', 'Opening balance', '', [('', '', '2,800.1000'), ('', '', '650.2000'), ('', '', '610.3000')])
+    tx('06-Oct-2026', 'By Contribution for September,2026', '', [('3,750.00', '55.1000', '68.0581'), ('750.00', '43.5000', '17.2414'), ('500.00', '40.9000', '12.2249')])
+    tx('06-Oct-2026', 'By Contribution for August,2026', '', [('3,750.00', '55.1000', '68.0581'), ('750.00', '43.5000', '17.2414'), ('500.00', '40.9000', '12.2249')])
+    tx('09-Oct-2026', 'Billing for Q2, 2026-2027', '(88.50)', [('(66.38)', '55.2000', '(1.2025)'), ('(13.28)', '43.5200', '(0.3051)'), ('(8.84)', '40.9100', '(0.2161)')])
+    tx('05-Nov-2026', 'By Voluntary Contributions', '', [('3,750.00', '56.3000', '66.6075'), ('750.00', '43.8000', '17.1233'), ('500.00', '41.0500', '12.1803')])
+    tx('09-Dec-2026', 'Closing Balance', '', [('', '', '3,012.4417'), ('', '', '700.1182'), ('', '', '655.9034')])
+pdf('nps-protean.pdf', nps_real)
