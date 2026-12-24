@@ -453,6 +453,8 @@ export function findMatch(holdings, item) {
   const keysOf = (h) => [h.importKey, ...(h.altKeys || [])].filter(Boolean);
   const byKey = holdings.find((h) => keysOf(h).includes(item.importKey));
   if (byKey) return byKey;
+  // one folio of its own: the same fund held elsewhere (say, in Groww) is separate money unless the units agree
+  const sameMoney = (h) => !item.ownFolio || !+h.units || Math.abs(+h.units - item.units) <= item.units * 0.02;
   const n = (s) => norm(s).replace(/\b(direct|plan|growth|option|fund|ltd|limited)\b/g, '').replace(/\s+/g, ' ').trim();
   const src = (k) => String(k || '').split(':')[0];
   const itemSrc = src(item.importKey);
@@ -462,10 +464,10 @@ export function findMatch(holdings, item) {
     if (itemSrc === 'demat' || itemSrc === 'cas') return hs.includes('table') && !hs.includes(itemSrc);
     return false;
   };
-  const cross = holdings.filter((h) => h.importKey && sameShares(h) &&
+  const cross = holdings.filter((h) => h.importKey && sameShares(h) && sameMoney(h) &&
     ((item.isin && h.isin === item.isin) || (!item.isin && item.type === 'mutual_fund' && n(h.name) === n(item.name))));
   if (cross.length === 1) return cross[0];
-  const free = holdings.filter((h) => !h.importKey);
+  const free = holdings.filter((h) => !h.importKey && sameMoney(h));
   return (item.isin && free.find((h) => h.isin && h.isin === item.isin)) ||
     (item.schemeCode && free.find((h) => h.schemeCode && String(h.schemeCode) === String(item.schemeCode))) ||
     free.find((h) => n(h.name) === n(item.name)) || null;
@@ -500,6 +502,10 @@ export function applyImport(state, plan, kind, newId) {
         lastImported: new Date().toISOString().slice(0, 10),
       });
       if (it.invested != null) { h.invested = it.invested; h.costUnknown = false; }
+      if (it.ledger?.length) { // this file replaces what an earlier one said about the same dates
+        const ds = it.ledger.map((c) => c.date).sort();
+        h.ledger = [...(h.ledger || []).filter((c) => c.date < ds[0] || c.date > ds[ds.length - 1]), ...it.ledger].sort((a, b) => (a.date < b.date ? 1 : -1));
+      }
       if (it.txns && it.txns.length) { h.txns = it.txns; h.startDate = it.startDate || h.startDate; }
       updated++;
     } else {
@@ -510,6 +516,7 @@ export function applyImport(state, plan, kind, newId) {
         navDate: it.navDate || '', importKey: it.importKey, startDate: it.startDate || '',
         txns: it.txns && it.txns.length ? it.txns : [], lastImported: new Date().toISOString().slice(0, 10),
         costUnknown: it.invested == null,
+        ...(it.ledger?.length ? { folio: it.folio, ledger: [...it.ledger].sort((a, b) => (a.date < b.date ? 1 : -1)) } : {}),
       });
       added++;
     }

@@ -10,6 +10,7 @@ import * as M from './money.js';
 import * as A from './audit.js';
 import * as N from './navs.js';
 import { icon } from './icons.js';
+import { parseFolio } from './folio.js';
 import { disguise } from './layout.js';
 import * as Vault from './vault.js';
 import { showLock, autoLock } from './lock.js';
@@ -357,7 +358,7 @@ const GROUPS = [
 const schemeName = (n) => (n.match(/SCHEME\s*-?\s*([A-Z]{1,2})\b/i) ? ({ E: 'Equity (E)', C: 'Corporate debt (C)', G: 'Government bonds (G)', A: 'Alternatives (A)' }[n.match(/SCHEME\s*-?\s*([A-Z]{1,2})\b/i)[1].toUpperCase()] || n) : n || 'Scheme');
 const unitsNav = (x) => `${(+x.units).toLocaleString('en-IN', { maximumFractionDigits: 4 })} units × ${money(x.nav, 4)}`;
 const npsDetail = (h) => `${h.schemes?.length ? `<ul class="list small">${h.schemes.map((x) => `<li><div class="grow"><b>${esc(schemeName(x.name))}</b><div class="muted">${unitsNav(x)}</div></div><b>${money(x.value)}</b></li>`).join('')}</ul>` : ''}
-  ${h.ledger?.length ? `<details class="small"><summary>${plural(h.ledger.length, 'transaction')}</summary><ul class="list">${h.ledger.map((c) => `<li><div class="grow">${esc(c.what)}<div class="muted">${fmtDate(c.date)}</div></div><b>${c.type === 'charge' ? `Charge ${money(c.amount, 2)}` : money(c.amount)}</b></li>`).join('')}</ul></details>` : ''}`;
+  ${h.ledger?.length ? `<details class="small"><summary>${plural(h.ledger.length, 'transaction')}</summary><ul class="list">${h.ledger.map((c) => `<li><div class="grow">${esc(c.what)}<div class="muted">${fmtDate(c.date)}</div></div><b>${c.type === 'charge' ? `Charge ${money(c.amount, 2)}` : c.type === 'out' ? `Taken out ${money(c.amount)}` : money(c.amount)}</b></li>`).join('')}</ul></details>` : ''}`;
 function holdingRow(h, assets) {
   const v = holdingValue(h), inv = +h.invested || 0, g = v - inv, x = holdingXirr(h);
   const sub = [h.account, h.folio ? `folio ${h.folio}` : '', h.maturityDate ? `matures ${fmtDate(h.maturityDate)}` : '', h.premiumDue ? `premium ${fmtDate(h.premiumDue)}` : ''].filter(Boolean).join(' · ');
@@ -366,7 +367,7 @@ function holdingRow(h, assets) {
       <div class="r"><b>${money(v)}</b><div class="small ${signCls(g)}">${h.type === 'cash' ? '' : hasCost(h) ? `${g >= 0 ? '+' : ''}${pct((g / inv) * 100)}` : '<span class="muted">cost unknown</span>'}</div></div></summary>
     <div class="facts">${+h.units ? fact('Units', (+h.units).toLocaleString('en-IN', { maximumFractionDigits: 3 })) : ''}${+h.price ? fact('Price / NAV', money(h.price, 2) + (h.navDate ? ` <span class="muted small">${fmtDate(h.navDate)}</span>` : '')) : ''}
       ${hasCost(h) ? fact('Invested', money(inv)) + fact('Gain', `<span class="${signCls(g)}">${money(g)}</span>`) + fact('Yearly return', pct(x)) : ''}${fact('Share of total', assets ? pct((v / assets) * 100) : '—')}</div>
-    ${['nps', 'insurance'].includes(h.type) ? npsDetail(h) : ''}
+    ${npsDetail(h)}
     ${h.costUnknown && h.type === 'insurance' ? '<div class="small muted">This statement covers only part of the policy, so the gain is not shown. Tap Edit and enter all the premiums you have paid so far as Invested.</div>' : h.costUnknown ? '<div class="small muted">No buy cost on record, so the gain shows as zero. Import your broker\'s holdings report or edit the holding to add it.</div>' : ''}
     <div class="toolbar" style="margin-top:8px">${h.type === 'insurance' ? `<button class="btn small" data-action="premium-paid" data-id="${h.id}">Premium paid</button>` : ''}<button class="btn small" data-action="buy-holding" data-id="${h.id}">+ Add money</button><button class="btn small" data-action="edit-holding" data-id="${h.id}">Edit</button><button class="btn small danger" data-action="del-holding" data-id="${h.id}">Delete</button></div>
   </details></li>`;
@@ -507,6 +508,7 @@ const APP_SOURCES = [
   { id: 'nps', icon: '🧓', name: 'NPS (Protean)', log: 'nps:', steps: ['Open the <b>NPS by Protean</b> app → <b>Transaction statement</b>, choose the period, download (or email) the PDF.', 'Pick it here. The value and units of each scheme, and every contribution, are read.'] },
   { id: 'sbilife', icon: '🛡️', name: 'SBI Life (Smart Care)', log: 'insurance:SBI Life', steps: ['Open <b>SBI Life Smart Care</b> → your policy → <b>Transaction cum unit statement</b> (for ULIPs) or <b>Premium paid certificate</b> → download the PDF.', 'Pick it here. Fund value, next due date and premiums are read.'] },
   { id: 'lic', icon: '🛡️', name: 'LIC (LIC Digital)', log: 'insurance:LIC', steps: ['Open <b>LIC Digital</b> → your policy → <b>Premium paid statement</b> or <b>Policy status</b> → download the PDF.', 'Pick it here. Premiums, due date and sum assured are read.'] },
+  { id: 'sbimf', icon: '📈', name: 'SBI Mutual Fund (YONO)', log: 'sbimf', steps: ['Open <b>YONO</b> → <b>Investments</b> → <b>Mutual funds</b> → <b>Statement</b>, and download the folio statement PDF.', 'Pick it here. Units, value, cost and each purchase are read for every fund in the folio.'] },
   { id: 'groww', icon: '📈', name: 'Groww stocks & mutual funds', log: 'groww', steps: ['Open <b>Groww</b> → profile → <b>Reports</b>.', 'Download the <b>Stocks holdings</b> and the <b>Mutual funds holdings</b> statements (.xlsx).', 'Pick each here. Holdings are updated, not added twice.'] },
 ];
 
@@ -603,7 +605,7 @@ function openStatement(fileName, parsed) {
 }
 function openHoldings(p) {
   pending = p; recomputePending(); pending = null;
-  const sure = p.kind === 'holdings' && p.plan.length && p.plan.every((r) => r.action === 'update' && r.item.units > 0 && r.item.price > 0) && new Set(p.plan.map((r) => r.match)).size === p.plan.length;
+  const sure = !p.ask && p.kind === 'holdings' && p.plan.length && p.plan.every((r) => r.action === 'update' && r.item.units > 0 && r.item.price > 0) && new Set(p.plan.map((r) => r.match)).size === p.plan.length;
   if (!sure) return batch.review.push({ pending: p });
   I.applyImport(state, p.plan, p.kind, uid);
   batch.saved.push(`${p.source || 'Holdings'}: ${plural(p.plan.length, 'holding')} updated`);
@@ -1486,7 +1488,7 @@ async function openAnyPdf(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const [pdfjs, { openPdf, casFromPages }] = await Promise.all([loadPdfJs(), import('./caspdf.js')]);
   const tryOpen = async (password) => {
-    try { return await openPdf(pdfjs, bytes.slice(), password); } // PDF.js takes ownership of the buffer it gets
+    try { return { ...await openPdf(pdfjs, bytes.slice(), password), password }; } // PDF.js takes ownership of the buffer it gets
     catch (e) { if (e.code === 'PASSWORD_NEEDED' || e.code === 'PASSWORD_WRONG') return null; throw e; }
   };
   let opened = await tryOpen(undefined);
@@ -1509,6 +1511,14 @@ async function openAnyPdf(file) {
     }
     if (!opened) note = ans.pw && list.length === 1 ? 'That password did not work' : 'None of the usual formats worked. Check the details or type the password';
   }
+  // no text, or next to none: the pages are pictures
+  const chars = opened.pages.reduce((a, p) => a + p.lines.reduce((b, l) => b + l.chars.length, 0), 0);
+  if (chars < 40 * opened.pages.length) {
+    toast('This PDF is a picture. Reading it takes a minute…');
+    const { readPictures } = await import('./ocr.js');
+    try { opened.pages = await readPictures(pdfjs, bytes, opened.password, (p, n) => toast(`Reading the picture: page ${p} of ${n}…`)); opened.ocr = true; }
+    catch (e) { console.error(e); throw new Error('this PDF is a picture, and reading pictures did not work. Check your connection the first time you do this, then try again'); }
+  }
   return { opened, casFromPages };
 }
 async function handlePdf(file) {
@@ -1516,6 +1526,14 @@ async function handlePdf(file) {
   if (!got) return;
   const { opened, casFromPages } = got;
   const parsed = St.parseStatementPages(opened.pages);
+  if (opened.ocr) { parsed.ocr = true; (parsed.warnings ||= []).push('This PDF is a picture, so its figures were read by text recognition. Compare them with the statement before saving.');
+    if (parsed.unread?.length) parsed.warnings.push(`Could not read the row for ${parsed.unread.join(', ')}, so the fund value may be too low. Type the right value with Edit after saving, or download a sharper copy.`);
+    if (parsed.unreadRows > 0) parsed.warnings.push(`${plural(parsed.unreadRows, 'transaction row')} could not be read, so premiums may be incomplete.`); }
+  if (parsed.kind === 'mf') {
+    const folio = parseFolio(opened.pages);
+    if (!folio.items.length) throw new Error('no fund with units left was found in this folio statement');
+    return openHoldings({ fileName: file.name, kind: 'holdings', parsed: folio, source: folio.source, ask: !!folio.warnings.length || !!opened.ocr });
+  }
   if (parsed.kind !== 'cas') return openStatement(file.name, parsed);
   const json = casFromPages(opened.pages, opened.sample);
   const cas = I.parseCasparser(json);
@@ -1536,7 +1554,7 @@ async function showLayout(files) {
         const got = await openAnyPdf(f);
         if (!got) continue;
         const words = got.opened.pages.some((p) => (Array.isArray(p) ? p : p.lines).length);
-        parts.push(`=== file ${parts.length + 1}: read as ${St.parseStatementPages(got.opened.pages).kind} ===\n${words ? disguise(got.opened.pages) : 'no text in this PDF: it is a scanned image'}`);
+        parts.push(`=== file ${parts.length + 1}: read as ${St.parseStatementPages(got.opened.pages).kind} ===\n${words ? `${got.opened.ocr ? '(read from a picture)\n' : ''}${disguise(got.opened.pages)}` : 'nothing readable in this PDF'}`);
       } catch (e) { parts.push(`=== file ${parts.length + 1}: could not be opened (${String(e.message).replace(/\d/g, '9').slice(0, 80)}) ===`); }
     }
   } finally { batch = null; }

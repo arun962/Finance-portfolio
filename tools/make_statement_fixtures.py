@@ -251,3 +251,39 @@ def life_cert(c):
         L(y, [(30, '1K234567890', 'l'), (110, d, 'l'), (180, r, 'l'), (330, '25,000.00', 'r'), (420, '562.50', 'r'), (520, '25,562.50', 'r')])
     L(720, [(30, 'Total Premium Paid', 'l'), (520, '51,125.00', 'r')])
 pdf('sbi-life-certificate.pdf', life_cert)
+
+# ---------- SBI Mutual Fund folio statement (CAMS), positions taken from a real one's disguised layout; all values invented ----------
+def sbi_mf(c):
+    c.setPageSize((680, 900)); y = [870]
+    def L(cells, d=13): row(c, y[0], cells, 7); y[0] -= d
+    L([(29, 'FOLIO NUMBER : 12345678', 'l'), (362, 'Statement Period 01-Apr-2026 To 23-Dec-2026', 'l')])
+    L([(35, 'FOLIO DETAILS', 'l'), (346, 'BANK DETAILS & OTHER INFORMATION', 'l')]); L([(31, 'Name', 'l'), (97, ': Test Person U', 'l'), (344, 'Bank', 'l'), (441, ': State Bank of India', 'l')])
+    L([(344, 'Bank A/c. No.', 'l'), (441, ': 31234561234', 'l')]); L([(344, 'Account Type', 'l'), (441, ': Savings Account', 'l')])
+    L([(32, 'SUMMARY OF HOLDINGS', 'l'), (517, 'Statement Date : 23-Dec-2026', 'l')])
+    L([(248, 'Cost of Investment', 'l'), (556, 'Market Value Amount', 'l')], 6); L([(33, 'Scheme Name', 'l'), (346, 'Unit Balance #', 'l'), (423, 'NAV as on', 'l'), (488, 'NAV (Rs.)', 'l')], 6); L([(259, 'Amount (Rs.)', 'l'), (587, '(Rs.)', 'l')])
+    F = [('L103G', 'SBI Balanced Advantage Fund - Regular Growth', 'INF200KA1Q99', 14.1234, 8999.55, 400.0, True), ('D091A', 'SBI Nifty Index Fund - Regular Plan - Growth', 'INF200K01TE8', 215.4321, 4999.75, 0.0, False), ('H246G', 'SBI Multi Asset Allocation Fund Regular Growth', 'INF200K01800', 60.5001, 4999.75, 0.0, False)]
+    secs = []
+    for code, name, isin, nav, cost, op, sip in F:
+        bal, rows = op, []
+        if sip:
+            for k, m in enumerate(['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']):
+                n = round(nav * (0.95 + k / 200), 4); u = round(499.98 / n, 3); bal = round(bal + u, 3); rows.append((f'10-{m}-2026', f'Purchase - Systematic-Normal - Instalment {k + 6}/360', 499.98, n, u, bal, 0.02))
+        else:
+            n = round(nav * .97, 4); u = round(4999.75 / n, 3); bal = round(u, 3); rows.append(('15-Jul-2026', 'Purchase - Normal', 4999.75, n, u, bal, 0.25))
+        secs.append((code, name, isin, op, rows, nav, cost, bal, round(bal * nav, 2)))
+    for code, name, isin, op, rows, nav, cost, bal, val in secs:
+        L([(33, f'{code} {name}', 'l'), (333, f'{cost:,.2f}', 'r'), (408, f'{bal:,.3f}', 'r'), (420, '22-Dec-2026', 'l'), (533, f'{nav:.4f}', 'r'), (650, f'{val:,.2f}', 'r')])
+    L([(33, 'Total', 'l'), (333, f'{sum(s[6] for s in secs):,.2f}', 'r'), (650, f'{sum(s[8] for s in secs):,.2f}', 'r')]); print('MF', [(s[0], s[7], s[8]) for s in secs])
+    L([(265, 'DEBT - 20%', 'l')]); L([(29, 'SIP REGISTRATION', 'l')]); L([(35, 'Scheme Name', 'l'), (186, 'From Date', 'l'), (244, 'To Date', 'l'), (290, 'Frequency', 'l'), (343, 'SIP Date', 'l'), (386, 'Amount (Rs.) Debit Bank Name', 'l')])
+    L([(29, 'SBI Balanced Advantage Fund - Regular', 'l')], 4); L([(181, '10-Nov-2025', 'l'), (233, '10-Nov-2055', 'l'), (298, 'Monthly', 'l'), (355, '10', 'l'), (413, '500.00 State Bank Of India', 'l'), (521, '31234561234', 'l')], 4); L([(29, 'Growth', 'l')])
+    def head(s):
+        L([(35, 'FINANCIAL TRANSACTIONS', 'l')]); L([(33, f'{s[0]} {s[1].upper()}', 'l'), (556, f'ISIN CODE : {s[2]}', 'l')])
+        L([(319, 'Amount', 'l'), (386, 'NAV', 'l'), (436, 'PRICE', 'l')], 5); L([(34, 'DATE', 'l'), (150, 'TRANSACTION TYPE', 'l'), (512, 'UNITS', 'l'), (579, 'BALANCE UNITS', 'l')], 5); L([(326, '(Rs.)', 'l'), (385, '(Rs.)', 'l'), (439, '(Rs.)', 'l')])
+    for si, s in enumerate(secs):
+        head(s); L([(79, 'Opening Balance', 'l'), (650, f'{s[3]:.3f}', 'r')])
+        for k, (d, w, a, n, u, b, st) in enumerate(s[4]):
+            L([(34, d, 'l'), (84, w, 'l'), (370, f'{a:,.2f}', 'r'), (387, f'{n:.4f}', 'l'), (452, f'{n:.4f}', 'l'), (565, f'{u:.3f}', 'r'), (650, f'{b:.3f}', 'r')])
+            if si == 0 and k == 7: L([(519, '... contd on next page 1 / 2', 'l')]); c.showPage(); c.setPageSize((680, 900)); y[0] = 870; L([(29, 'FOLIO NUMBER : 12345678', 'l')]); head(s)
+            L([(84, f'Gross Amount: Rs.{round(a + st)}/-; Stamp Duty Amount', 'l'), (355, f'{st:.2f}', 'l')])
+        L([(31, 'Remarks :', 'l'), (113, 'Entry Load: N.A.; Exit Load - For exit within 1 year from the date of allotment: for 10% of units - NIL', 'l')])
+pdf('sbi-mf-folio.pdf', sbi_mf)

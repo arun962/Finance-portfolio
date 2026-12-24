@@ -389,7 +389,7 @@ export function parseEpf(pages) {
 const LONG_DATE = '(\\d{1,2}[-/ ]+[A-Za-z]{3,9}[-/ ,]+\\d{4}|\\d{1,2}[-/]\\d{1,2}[-/]\\d{4}|[A-Za-z]{3,9} +\\d{1,2},? +\\d{4})';
 const readDate = (t) => toIsoDate(String(t || '').replace(/\s*-\s*/g, '-').replace(/\s+/g, ' ').trim());
 /** Every figure with decimals in a cell, with its sign; percentages and codes like (50009) are left out. */
-function figures(segs) {
+export function figures(segs) {
   const out = [];
   for (const g of segs) {
     if (/^[-–]$/.test(g.text.trim())) { out.push({ v: 0, x: (g.x0 + g.x1) / 2, x0: g.x0 }); continue; }
@@ -525,7 +525,7 @@ export function parseNps(pages) {
 // ---------- insurance documents (SBI Life / LIC: unit statement, premium certificate, receipt) ----------
 // No insurer publishes these layouts, so nothing here depends on one: a fund is any row where units x NAV = value,
 // and a transaction is any dated row where units x NAV = amount and the running units move by those units.
-const times = (v, u, n) => Math.abs(Math.abs(v) - Math.abs(u * n)) <= (Math.abs(v) > 100 ? Math.max(0.6, Math.abs(v) * 0.001) : 0.06);
+export const times = (v, u, n) => Math.abs(Math.abs(v) - Math.abs(u * n)) <= (Math.abs(v) > 100 ? Math.max(0.6, Math.abs(v) * 0.001) : 0.06);
 const fundClass = (n) => (/bond|money\s*market|gilt|debt|corporate|discontinu|liquid/i.test(n) ? 'debt' : 'equity');
 const fundIn = (t) => {
   const m = String(t).match(/([A-Z][A-Za-z0-9&/+.' -]*?\bfund\b(?:\s*[-–]?\s*(?:III|II|I|\d)\b)?)/i);
@@ -589,12 +589,13 @@ export function parseInsurance(pages) {
 
   // ---- what is held now
   let funds = [];
+  const unread = []; // rows that name a fund and hold figures, yet do not add up
   for (const l of L) {
     if (l.date && best) continue;
     const f = figures(l.segs).map((x) => x.v).filter((x) => x > 0);
     let hit = null;
     for (let v = 0; v < f.length && !hit; v++) for (let u = 0; u < f.length && !hit; u++) for (let n = 0; n < f.length && !hit; n++) if (v !== u && u !== n && v !== n && f[v] > f[n] && f[v] > 1 && f[n] !== 1 && f[u] !== 1 && times(f[v], f[u], f[n])) hit = { value: f[v], units: f[u], nav: f[n] };
-    if (!hit) continue;
+    if (!hit) { if (!l.date && f.filter((x) => x > 1).length >= 2 && fundIn(l.text)) unread.push(fundIn(l.text)); continue; }
     const name = fundIn(l.text) || l.segs.filter((g) => /[A-Za-z]{4}/.test(g.text)).map((g) => g.text).join(' ').trim();
     const head = L.slice(Math.max(0, L.indexOf(l) - 8), L.indexOf(l)).flatMap((x) => x.segs), at = (re) => { const h = head.filter((g) => re.test(g.text)).pop(); return h ? (h.x0 + h.x1) / 2 : null; };
     const navX = at(/\bNAV\b/i), pos = figures(l.segs);
@@ -604,7 +605,8 @@ export function parseInsurance(pages) {
   }
   const sideways = funds.length ? { schemes: [] } : npsSchemes(L); // funds across, figures down
   if (sideways.schemes.length > 1 && sideways.checked) funds = sideways.schemes.filter((x) => x.value > 0);
-  const total = figureNear(L, /total\s+fund\s+value|fund\s+value|policy\s+value|surrender\s+value/i);
+  const sumRow = L.filter((l) => /^(grand\s+)?total\b(?!.*(premium|charge|units))/i.test(l.text.trim()) && !l.date).map((l) => Math.max(0, ...figures(l.segs).map((x) => x.v))).pop() || null;
+  const total = (funds.length && sumRow >= Math.max(...funds.map((x) => x.value)) - 1 ? sumRow : null) ?? figureNear(L, /total\s+fund\s+value|fund\s+value|policy\s+value|surrender\s+value/i);
   if (!funds.length) { // one fund, each figure beside its label
     const u = figureNear(L, /(closing|total|balance|available)\s*(balance)?\s*\(?\s*(in\s+)?units?\)?|no\.?\s*of\s+units|units\s+held/i), n = figureNear(L, /\bNAV\b(\s+as\s+on\s+[\w/-]+)?/i);
     if (u && n && total && times(total, u, n)) funds = [{ name: [...byFund.keys()].find(Boolean) || fundIn(text) || 'Fund', units: u, nav: n, value: total }];
@@ -616,7 +618,7 @@ export function parseInsurance(pages) {
   }
   funds = funds.map((x) => ({ ...x, cls: fundClass(x.name) }));
   const sum = Math.round(funds.reduce((a, x) => a + x.value, 0) * 100) / 100;
-  const agrees = total == null || Math.abs(total - sum) <= Math.max(1, sum * 0.002) || funds.some((x) => Math.abs(x.value - total) < 1);
+  const agrees = total == null || Math.abs(total - sum) <= Math.max(1, sum * 0.002) || (!unread.length && funds.some((x) => Math.abs(x.value - total) < 1 && total !== sumRow));
   const value = funds.length && agrees ? sum : total;
 
   // ---- premiums
@@ -657,9 +659,10 @@ export function parseInsurance(pages) {
   const months = {};
   for (const p of premiums) { const r = (months[ym(p.date)] ||= { added: 0 }); r.added = Math.round((r.added + p.amount) * 100) / 100; }
   if (value && asOn) (months[ym(asOn)] ||= { added: 0 }).end = value;
-  const verified = !!(funds.length && agrees && !estimated);
+  const verified = !!(funds.length && agrees && !estimated && !unread.length);
+  const unreadRows = L.filter((l) => l.date && figures(l.segs).length >= 2 && !/opening/i.test(l.text)).length - txns.length;
   const out = {
-    kind: 'insurance', insurer, policyNo, months, premiums, schemes: agrees ? funds : [], charges, verified, estimated, clash: !!(funds.length && !agrees),
+    kind: 'insurance', insurer, policyNo, months, premiums, unread, unreadRows: best ? unreadRows : 0, schemes: agrees ? funds : [], charges, verified, estimated, clash: !!(funds.length && !agrees),
     netPremiums: txns.length > 0, // unit rows show what was invested after charges, not the premium itself
     summary: { fundValue: value ?? null, date: value ? asOn : '', nextDue: nextDue || '', sumAssured: sumAssured?.value ?? null, premium, paidTotal, paidToDate },
     current: value ? { value, date: asOn || '' } : null,
@@ -670,6 +673,7 @@ export function parseInsurance(pages) {
 
 // ---------- detection and the one entry point ----------
 export function detectKind(text) {
+  if (/folio\s*(number|no)/i.test(text) && /summary\s+of\s+holdings/i.test(text) && /unit\s+balance|balance\s+units/i.test(text) && !/consolidated\s+account/i.test(text)) return 'mf';
   if (/CAMSCASWS|KFINCASWS|consolidated\s+account\s+(statement|summary)/i.test(text) && /folio/i.test(text)) return 'cas';
   if (/consolidated\s+account\s+statement/i.test(text) && /\b(NSDL|CDSL)\b/.test(text)) return 'cas';
   if (/\bPRAN\b|permanent\s+retirement\s+account/i.test(text) && /scheme\s*wise|holdings?\s*\(\s*investments?\s*\)|NPS[\s-]*(transaction|holding|account)?\s*statement|pension\s+fund\s+scheme|scheme\s+(preference|choice)|statement\s+for\s+tier|transaction\s+statement/i.test(text)) return 'nps';
@@ -684,7 +688,7 @@ export function detectKind(text) {
   if (dated >= 3 && /(account|a\/c|statement|savings|bank)/i.test(text)) return 'bank';
   return 'unknown';
 }
-export const KIND_LABEL = { bank: 'Bank statement', card: 'Credit-card bill', epf: 'EPF passbook', nps: 'NPS statement', insurance: 'Insurance policy document', cas: 'Mutual-fund statement (CAS)', unknown: 'Statement not recognised' };
+export const KIND_LABEL = { bank: 'Bank statement', card: 'Credit-card bill', epf: 'EPF passbook', nps: 'NPS statement', insurance: 'Insurance policy document', cas: 'Mutual-fund statement (CAS)', mf: 'Mutual-fund folio statement', unknown: 'Statement not recognised' };
 
 /** Bank name and account last 4 digits from the statement header, for matching to your accounts. */
 export function bankIdentity(text) {
@@ -713,7 +717,7 @@ export function parseStatementPages(pages) {
     out = { kind: 'bank', ...best, how };
     out.consistency = chainScore(out.txns);
     if (!out.txns.length) out.sample = maskSample(pages);
-  } else out = { kind, months: {}, sample: maskSample(pages) };
+  } else out = { kind, months: {}, ...(kind === 'mf' ? {} : { sample: maskSample(pages) }) };
   if (kind === 'card') {
     const id = bankIdentity(text);
     out.issuer = /sbi\s*card/i.test(text) ? 'SBI Card' : id.bank;

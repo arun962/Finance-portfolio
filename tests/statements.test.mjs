@@ -166,3 +166,22 @@ test('a bank statement with an SBI Life payment is still a bank statement', () =
   const r = parseStatementPages(page([[[10, 'State Bank of India'], [200, 'Account Statement']], [[10, 'Date'], [100, 'Description'], [300, 'Debit'], [400, 'Credit'], [500, 'Balance']], [[10, '01 Nov 2026'], [100, 'SBI LIFE INSURANCE CO POLICY NO 1K2'], [300, '25,000.00'], [500, '75,000.00']], [[10, '02 Nov 2026'], [100, 'UPI TEA'], [300, '10.00'], [500, '74,990.00']]]));
   assert.equal(r.kind, 'bank');
 });
+test('SBI Mutual Fund folio statement: units, cost, value and purchases of every fund', async () => {
+  const { parseFolio } = await import('../js/folio.js');
+  const { planImport, applyImport } = await import('../js/importers.js');
+  const { pages } = await openPdf(pdfjs, new Uint8Array(fs.readFileSync(fx('sbi-mf-folio.pdf'))));
+  assert.equal(parseStatementPages(pages).kind, 'mf');
+  const r = parseFolio(pages);
+  assert.deepEqual(r.warnings, []); assert.equal(r.items.length, 3);
+  assert.deepEqual(r.items.map((i) => i.invested), [8999.55, 4999.75, 4999.75]);
+  assert.deepEqual(r.items.map((i) => i.isin), ['INF200KA1Q99', 'INF200K01TE8', 'INF200K01800']);
+  for (const i of r.items) assert.ok(Math.abs(i.units * i.price - i.value) < 0.1, i.name);
+  assert.equal(r.items[0].name, 'SBI Balanced Advantage Fund - Regular Growth');
+  assert.equal(r.items[0].ledger.length, 9); assert.ok(r.items[0].ledger.every((c) => c.amount === 500), 'stamp duty is part of what was paid, also across a page break');
+  assert.equal(r.items[0].txns.length, 0, 'history that starts with old units gives no yearly return'); assert.equal(r.items[1].txns.length, 1);
+  // the same fund in Groww, with other units, is other money
+  const state = { holdings: [{ id: 'g', name: 'SBI Nifty Index Fund', type: 'mutual_fund', isin: 'INF200K01TE8', units: 900, importKey: 'table:x', txns: [] }], trades: [] };
+  const go = () => { const plan = planImport(state, r, 'holdings'); plan.forEach((p) => { p.selected = true; }); return applyImport(state, plan, 'holdings', () => String(Math.random())); };
+  assert.deepEqual(go(), { added: 3, updated: 0 }); assert.deepEqual(go(), { added: 0, updated: 3 });
+  assert.equal(state.holdings[0].units, 900); assert.equal(state.holdings[1].ledger.length, 9);
+});
