@@ -1,6 +1,6 @@
 // Offline support: serve the app shell from cache; a new CACHE name installs the next version whole.
 // Only same-origin files are cached; the daily price list, navs.json, always comes from the network.
-const CACHE = 'wealth-os-v19'; // bump on every release so phones pick up new files
+const CACHE = 'wealth-os-v20'; // bump on every release so phones pick up new files
 const INBOX = 'wealth-os-inbox'; // files shared to the app, kept only until the page reads them
 const OCR = 'wealth-os-ocr-1'; // the text-recognition engine (7 MB): fetched the first time a picture PDF is read, then kept
 const SHELL = [

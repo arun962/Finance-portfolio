@@ -83,14 +83,18 @@ export function unitTable(rows, dateIn) {
   });
   if (!funds.length) return null;
   const first = funds[0].left, txns = [];
+  const col = (re) => { const c = rows.slice(0, h + 1).flatMap((r) => r.cells).find((x) => mid(x) < first && x.x1 <= first + 2 && re.test(x.text)); return c ? mid(c) : null; };
+  const amountX = col(/^amount/i), chargeX = col(/^charges?$/i);
+  const dp = (t) => (String(t).match(/\.(\d+)/) || ['', ''])[1].length, slack = (t) => 0.51 * 10 ** -Math.max(2, dp(t)); // rounding in print; "99.9" is 99.90
   let printed = null, lost = 0;
   for (const r of rows.slice(h + 1)) {
     const lead = r.cells.filter((c) => mid(c) < first), date = lead.map((c) => dateIn(c.text.replace(/\s/g, ''))).find(Boolean), all = r.cells.map((c) => c.text).join(' ');
-    if (!date) { if (/value|total/i.test(all)) printed = r.cells.map((c) => number(c.text)).filter((x) => x > 0).pop() ?? printed; else if (r.cells.filter((c) => c.ink).length > funds.length) lost++; continue; }
+    if (!date) { if (/value|total/i.test(all)) printed = r.cells.map((c) => number(c.text)).filter((x) => x > 0).pop() ?? printed; else if (r.cells.length >= head.length - 1 && r.cells.filter((c) => c.ink).length > funds.length) lost++; continue; }
     const code = lead.map((c) => c.text.replace(/[^A-Za-z]/g, '').toUpperCase()).find((t) => /^[A-Z]{2,3}$/.test(t)) || '';
-    const amount = lead.map((c) => number(c.text)).filter((x) => x != null).pop() ?? null;
-    const get = (x) => { const c = r.cells.find((k) => k.x0 <= x && k.x1 >= x); return !c || !c.text || c.doubt ? { v: null, blank: !c || !c.ink } : { v: number(c.text), blank: false }; };
-    txns.push({ date, code, amount, parts: funds.map((f) => ({ nav: get(f.nav), units: get(f.units) })) });
+    const near = (x) => { const c = x == null ? null : lead.find((k) => k.x0 <= x && k.x1 >= x); return c ? number(c.text) : null; };
+    const amount = amountX != null ? near(amountX) : lead.map((c) => number(c.text)).filter((x) => x != null).pop() ?? null, charge = near(chargeX);
+    const get = (x) => { const c = r.cells.find((k) => k.x0 <= x && k.x1 >= x); return !c || !c.text || c.doubt ? { v: null, blank: !c || !c.ink } : { v: number(c.text), blank: false, slack: slack(c.text) }; };
+    txns.push({ date, code, amount, charge, parts: funds.map((f) => ({ nav: get(f.nav), units: get(f.units) })) });
   }
   if (!txns.length) return null;
   // a price moves little within one statement, so a lost decimal point shows
@@ -103,21 +107,42 @@ export function unitTable(rows, dateIn) {
   const bad = new Set(), left = funds.map(() => 0);
   for (const t of txns) {
     const sign = signed || t.code === 'OP' || IN.test(t.code) ? 1 : OUT.test(t.code) || t.amount < 0 ? -1 : null;
-    let sum = 0, moved = false, miss = false;
+    let sum = 0, moved = false, miss = false, room = 0;
     t.parts.forEach((p, i) => {
       if (p.units.v == null && !p.units.blank) { miss = true; bad.add(i); return; }
       if (!p.units.v) return;
       moved = true; if (sign == null) unclear = true;
       left[i] = t.code === 'OP' ? p.units.v : left[i] + (sign ?? 1) * p.units.v;
-      if (p.nav.v > 0) sum += p.units.v * p.nav.v; else if (!p.nav.blank) miss = true;
+      if (p.nav.v > 0) { sum += p.units.v * p.nav.v; room += p.units.slack * p.nav.v + p.nav.slack * Math.abs(p.units.v); } else if (!p.nav.blank) miss = true;
     });
     // the amount of a transaction is what its units cost: this proves the row was read right
-    t.proved = !!(t.amount && moved && Math.abs(Math.abs(sum) - Math.abs(t.amount)) <= Math.max(1, Math.abs(t.amount) * 0.002));
+    const a = Math.abs(t.amount || 0), g = Math.abs(t.charge || 0);
+    t.proved = moved && [a, g, a - g].some((x) => x > 0 && Math.abs(Math.abs(sum) - x) <= Math.max(0.05, room, x * 0.0005));
     // units without a readable amount, or an amount without units, prove nothing
     if (miss || (t.code === 'OP' ? !moved && t.parts.some((p) => !p.units.blank && p.units.v == null) : !t.proved && (moved || t.amount || t.amount == null))) unread++;
   }
   const held = funds.map((f, i) => ({ name: f.name, units: Math.round(left[i] * 1e5) / 1e5, nav: txns.map((t) => t.parts[i].nav.v).filter((v) => v > 0).pop() || 0 })).filter((f) => Math.abs(f.units) > 0.001).map((f) => ({ ...f, value: Math.round(f.units * f.nav * 100) / 100 }));
+  // the closing table under the transactions prints value, NAV and units: three figures that prove each other
+  const closing = [];
+  for (const r of rows.slice(h + 1)) {
+    if (r.cells.length >= head.length - 1 || r.cells.some((c) => dateIn(c.text.replace(/\s/g, '')))) continue;
+    const n = r.cells.map((c) => ({ v: number(c.text), slack: slack(c.text) })).filter((x) => x.v > 0);
+    let hit = null;
+    for (const v of n) for (const x of n) for (const y of n) if (!hit && v !== x && x !== y && v !== y && v.v > 100 && x.v !== 1 && y.v !== 1 && x.v !== 100 && y.v !== 100 && Math.abs(v.v - x.v * y.v) <= x.slack * y.v + y.slack * x.v + 0.01) hit = [v, x, y];
+    if (!hit) continue;
+    const off = (f, u, p) => Math.abs(f.units - u) / u + Math.abs(f.nav - p) / p, [v, x, y] = hit;
+    const ways = [[x.v, y.v], [y.v, x.v]].flatMap(([u, p]) => (held.length ? held : [{ name: 'Fund', units: u, nav: Math.min(x.v, y.v) }]).map((f) => ({ f, u, p, d: off(f, u, p) }))).sort((q, w) => q.d - w.d)[0];
+    const from = funds.map((f, i) => ({ f, nav: txns.map((t) => t.parts[i].nav.v).filter((q) => q > 0).pop() || 0 })).sort((q, w) => Math.abs(q.nav - ways.p) - Math.abs(w.nav - ways.p))[0];
+    closing.push({ name: ways.d < 0.5 && held.length ? ways.f.name : from.f.name, units: ways.u, nav: ways.p, value: Math.round(v.v * 100) / 100 });
+  }
+  // one of the three misread: the printed value still stands if the transactions lead to nearly the same
+  let loose = false;
+  const at = rows.findIndex((r, i) => i > h && r.cells.some((c) => /(investment|fund)\s+value/i.test(c.text)));
+  if (!closing.length && at > 0 && held.length === 1) {
+    const f = held[0], v = rows.slice(at, at + 4).map((r) => number(r.cells[0].text)).find((x) => x > 100);
+    if (v && f.value && Math.abs(v / f.value - 1) < 0.15) { closing.push({ ...f, value: Math.round(v * 100) / 100, nav: Math.round(v / f.units * 1e4) / 1e4 }); loose = true; }
+  }
   const total = Math.round(held.reduce((a, f) => a + f.value, 0) * 100) / 100, date = txns.map((t) => t.date).sort().pop();
   const opened = txns.some((t) => t.code === 'OP');
-  return { funds: held, total, date, printed, opened, unread, unclear, badFunds: [...bad].map((i) => funds[i].name), txns: txns.map(({ parts, ...t }) => t) };
+  return { closing, loose, hasCharges: chargeX != null, funds: held, total, date, printed, opened, unread, unclear, badFunds: [...bad].map((i) => funds[i].name), txns: txns.map(({ parts, ...t }) => t) };
 }

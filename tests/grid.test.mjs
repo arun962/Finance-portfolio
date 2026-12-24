@@ -28,3 +28,20 @@ test('ruling and lone zeros are recognised from pixels', () => {
   for (let y = 2; y < 12; y++) { d(1, y); d(8, y); } for (let x = 2; x < 8; x++) { d(x, 1); d(x, 12); }
   assert.equal(isZero(z, inkBox(z)), true); for (let x = 2; x < 8; x++) d(x, 6); assert.equal(isZero(z, inkBox(z)), false);
 });
+test('the closing table gives the value; a Charges column and two decimals are understood', () => {
+  const X = [0, 30, 60, 80, 100, 130, 160, 190, 220], r = (...t) => ({ cells: t.map((text, i) => ({ x0: X[i], x1: X[i + 1], text, ink: !!text })) });
+  const fund = { cells: [...r('Date', 'Type', 'Amount', 'Charges').cells, { x0: 100, x1: 160, text: 'SBI Life Midcap Fund', ink: true }, { x0: 160, x1: 220, text: 'SBI Life Bond Fund', ink: true }] };
+  const end = (a, b, c) => ({ cells: [[0, 50, a], [50, 100, b], [100, 160, c], [160, 220, '100']].map(([x0, x1, text]) => ({ x0, x1, text, ink: true })) });
+  const make = (a, b, c) => unitTable([fund, r('', '', '', '', 'NAV', 'UNITS', 'NAV', 'UNITS'), r('14/06/2026', 'OP', '11504455', '0', '47.63', '2415.38', '20.1', '0'), r('15/06/2026', 'RP', '60000', '2700', '47.82', '1198.24', '0', '0'), r('15/07/2026', 'PR', '0', '221.36', '48.58', '-4.56', '20.2', '0'),
+    { cells: [{ x0: 0, x1: 100, text: 'Investment value', ink: true }, { x0: 100, x1: 220, text: 'SBI Life Midcap Fund', ink: true }] }, end(a, b, c)], dateIn);
+  const t = make('177303.37334', '49.1273', '3609.06');
+  assert.deepEqual([t.closing, t.loose, t.unread], [[{ name: 'SBI Life Midcap Fund', units: 3609.06, nav: 49.1273, value: 177303.37 }], false, 0]);
+  const l = make('177303.37334', '491', '3609.06'); assert.deepEqual([l.closing[0].value, l.loose], [177303.37, true]);
+  assert.deepEqual(make('777303.37334', '49.1273', '3609.06').closing, [], 'a misread value is not shown');
+});
+test('Smart Care statement picture is offered to the reader as one policy', async () => {
+  const cell = (x0, x1, text) => ({ x0, x1, text, ink: true }), l = linesFromWords([{ text: 'Statement', bbox: { x0: 0, x1: 40, y0: 0, y1: 10 } }], 1);
+  l.table = [{ cells: [cell(0, 400, 'POLICY DETAILS Policy No : 1K999912345 Risk Date : 15/06/2024 FUP : 15/06/2027 Maturity Date : 15/06/2044'), cell(400, 800, 'PLAN DETAILS Plan Name : SBI Life - Sample Premium Frequency : Annually Premium Amount : 60000.00')] }];
+  const p = parseStatementPages([{ lines: l }]);
+  assert.deepEqual([p.kind, p.insurer, p.policyNo, p.summary.nextDue, p.summary.paidToDate, p.summary.premium], ['insurance', 'SBI Life', '1K999912345', '2027-06-15', 180000, 60000]);
+});

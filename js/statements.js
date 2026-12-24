@@ -309,7 +309,7 @@ export function labelled(pages, re, want = 'amount') {
   }
   return null;
 }
-const pagesText = (pages) => pages.map((ls) => ls.map((l) => lineText(segments(l))).join('\n')).join('\n');
+const pagesText = (pages) => pages.map((ls) => [...ls.map((l) => lineText(segments(l))), ...(ls.table || []).flatMap((r) => r.cells.map((c) => c.text)).filter((t) => /[A-Za-z]{3}/.test(t))].join('\n')).join('\n');
 
 // ---------- credit-card bills ----------
 const CARD_TXN_RE = /^(\d{1,2}[\s\-/](?:[A-Za-z]{3}|\d{1,2})[\s\-/]\d{2,4})\s+(.+?)\s+((?:₹\s*)?[\d,]+\.\d{2})\s*(Cr|CR|C|Dr|DR|D|M)?$/;
@@ -677,7 +677,7 @@ export function parseInsurance(pages) {
       if (!seen.has(key)) { seen.add(key); premiums.push({ date: inRow, amount: withTax || n[0] }); }
     }
   }
-  const premium = labelled(pages, /(installment|instalment|modal)\s*premium(\s+amount)?|^\s*premium\s+amount/i)?.value ?? null;
+  const premium = labelled(pages, /(installment|instalment|modal)\s*premium(\s+amount)?|^\s*premium\s+amount/i)?.value ?? (+((text.match(/premium\s+amount\s*[:.]?\s*(\d[\d,]*(?:\.\d+)?)/i) || [])[1] || '').replace(/,/g, '') || null);
   const paidTotal = figureNear(L, /total\s+premiums?\s*(amount\s*)?(paid|received|deposited)|premiums?\s+paid\s+(till|to|up\s*to)\s*date|total\s+amount\s+paid/i);
   const paidToDate = figureNear(L, /(total\s+)?premiums?\s+(amount\s+)?(paid|received)\s+(till|to|up\s*to|until)\s*-?\s*date|total\s+premiums?\s+paid\s+since/i); // everything ever paid, unlike a yearly certificate
   if (!premiums.length && !txns.length) {
@@ -713,10 +713,12 @@ export function parseInsurance(pages) {
   }
   if (table) {
     const sure = table.printed != null && Math.abs(table.printed - table.total) <= Math.max(1, table.printed * 0.002);
-    const use = table.funds.length > 0 && table.opened && !table.unclear && !table.badFunds.length && !table.unread && table.funds.every((x) => x.units > 0 && x.nav > 0);
-    const value2 = table.printed || (use ? table.total : null);
-    Object.assign(out, { schemes: use ? table.funds.map((x) => ({ ...x, cls: fundClass(x.name) })) : [], unread: [], unreadRows: table.unread, tableUnproved: !use, verified: use && sure && !table.unread, estimated: use && !sure, clash: false, netPremiums: true,
-      premiums: table.txns.filter((t) => /^(RP|TP|FP)$/.test(t.code) && t.amount > 0).map((t) => ({ date: t.date, amount: t.amount })), charges: table.txns.filter((t) => /^(PR|AF|ADM|SF|PCD|BCD|GCD)$/.test(t.code) && t.amount).map((t) => ({ date: t.date, what: { PR: 'Risk premium', AF: 'Administration fee', ADM: 'Administration charge' }[t.code] || 'Charge', amount: Math.abs(t.amount) })) });
+    const closing = table.closing;
+    const use = closing.length > 0 || (table.funds.length > 0 && table.opened && !table.unclear && !table.badFunds.length && !table.unread && table.funds.every((x) => x.units > 0 && x.nav > 0));
+    const value2 = closing.length ? Math.round(closing.reduce((a, x) => a + x.value, 0) * 100) / 100 : table.printed || (use ? table.total : null);
+    if (closing.length) { table.funds = closing; const to = [...text.matchAll(/\bTO\s*[:.]?\s*(\d{1,2}[-/]\d{1,2}[-/]\d{4})/g)].map((m) => dateIn(m[1])).find((x) => x >= table.date); if (to) table.date = to; }
+    Object.assign(out, { schemes: use ? table.funds.map((x) => ({ ...x, cls: fundClass(x.name) })) : [], unread: [], unreadRows: table.unread, tableUnproved: !use, verified: use && ((closing.length > 0 && !table.loose) || (sure && !table.unread)), loose: table.loose, estimated: use && !sure && !closing.length, clash: false, netPremiums: !table.hasCharges,
+      premiums: table.txns.filter((t) => /^(RP|TP|FP)$/.test(t.code) && t.amount > 0).map((t) => ({ date: t.date, amount: t.amount })), charges: table.txns.filter((t) => /^(PR|AF|ADM|SF|PCD|BCD|GCD)$/.test(t.code) && (t.amount || t.charge)).map((t) => ({ date: t.date, what: { PR: 'Risk premium', AF: 'Administration fee', ADM: 'Administration charge' }[t.code] || 'Charge', amount: Math.abs(t.charge || t.amount) })) });
     out.months = {};
     for (const p of out.premiums) { const r = (out.months[ym(p.date)] ||= { added: 0 }); r.added += p.amount; }
     out.current = value2 ? { value: value2, date: table.date } : null;
@@ -815,6 +817,7 @@ function warningsFor(p) {
   if (p.kind === 'nps' && p.clash) w.push('The scheme figures do not fully agree with each other. Compare them with the statement before saving.');
   if (p.kind === 'insurance' && p.clash) w.push('The funds do not add up to the total printed on the statement. Compare them before saving.');
   if (p.kind === 'insurance' && p.estimated) w.push('No fund summary was found, so the value is the units left × the last NAV on the statement. Compare it with the app before saving.');
+  if (p.kind === 'insurance' && p.loose) w.push('The fund value is as printed, but its units and NAV could not be confirmed. Compare it with the app before saving.');
   if (p.kind === 'insurance' && p.tableUnproved) w.push('The small figures in the units table could not be read reliably, so no fund value is shown. Type it below from the Smart Care app.');
   else if (p.kind === 'insurance' && !p.current && !p.premiums?.length) w.push('Neither a fund value nor premium payments were found in this document.');
   return w;

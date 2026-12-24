@@ -339,3 +339,37 @@ def sbi_life_wide(c):
     last = {k: round(hold[k], 5) for k in hold}; print('WIDE', last, round(sum(last[k] * round(nav[k] * 1.037, 4) for k in last), 2))
     t(30, 200, 'Transaction Code'); t(30, 188, 'OP - Opening Balance'); t(200, 188, 'PR - Risk Premium'); t(400, 188, 'RP - Renewal Premium Received')
 pdf('sbi-life-wide.pdf', sbi_life_wide)
+
+# ---------- the same statement as Smart Care prints it: boxed details, a Charges column, 14 funds, two decimals, and a closing table. Values invented ----------
+def sbi_life_care(c):
+    c.setPageSize((842, 595)); c.setLineWidth(.4)
+    t = lambda x, y, s, z=6: (c.setFont('Helvetica', z), c.drawString(x, y, s))
+    g = lambda v: ('%.2f' % v).rstrip('0').rstrip('.')
+    def box(xs, y0, y1): [c.line(x, y0, x, y1) for x in xs]; [c.line(xs[0], y, xs[-1], y) for y in (y0, y1)]
+    t(347, 575, 'TRANSACTION CUM UNIT STATEMENT', 9); t(748, 575, 'Date: 31/08/2026')
+    for y1, y0, left, right in [(560, 505, ['ADDRESS', 'Policy Holder Name : TEST U', 'Address : # 1/23, SAMPLE STREET', 'State : SAMPLE', 'Pincode : 600001'], ['SBI LIFE BRANCH DETAILS', 'Address1 : SBI LIFE INSURANCE CO LTD', 'State : SAMPLE', 'Pincode : 600002']),
+      (505, 450, ['POLICY DETAILS', 'Policy No : 1K999912345', 'Risk Date : 15/06/2024', 'FUP : 15/06/2027', 'Maturity Date : 15/06/2044', 'Status : Premium paying (regular)'], ['PLAN DETAILS', 'Plan Name : SBI Life - Sample Unit Plan', 'UIN : 111L999V01', 'Policy Term : 020', 'Premium Frequency : Annually', 'Premium Amount : 60000.00']),
+      (450, 425, ['YOUR IA/CIF DETAILS', 'NAME : A SAMPLE'], ['TRANSACTION CUM UNIT STATEMENT PERIOD', 'FROM : 14/06/2026 TO : 30/08/2026'])]:
+        box([31, 422, 812], y0, y1)
+        for x, ls in ((34, left), (425, right)): [t(x, y1 - 8 - 8.6 * i, s, 6.5) for i, s in enumerate(ls)]
+    t(384, 414, 'Transaction Details', 8)
+    F = ['Pure Fund', 'Midcap Fund', 'Equity Fund', 'Top 300 Fund', 'Equity Optimiser Fund', 'Growth Fund', 'Balanced Fund', 'Bond Fund', 'Money Market Fund', 'Bond Optimiser Fund', 'Corporate Bond Fund', 'Blue Chip Fund', 'Quality Fund', 'Dividend Fund']
+    N = [31.42, 47.63, 201.37, 66.18, 58.94, 101.26, 78.41, 52.7, 36.29, 24.53, 18.92, 9.87, 0, 0]; w = 684 / 28
+    xs = [31, 55, 79, 104] + [128 + w * i for i in range(29)]
+    op = 2415.38; nav = 47.63; rows = [('14/06/2026', 'OP', round(op * nav, 2), 0, 1.0, op, True)]
+    n = round(nav * 1.004, 2); u = round((60000 - 2700) / n, 2); rows.append(('15/06/2026', 'RP', 60000, 2700, 1.004, u, False)); bal = op + u
+    for d, f, ch in [('15/06/2026', 1.004, 218.44), ('15/07/2026', 1.02, 221.36), ('15/08/2026', 1.03, 219.75)]:
+        u = -round(ch / round(nav * f, 2), 2); bal += u; rows.append((d, 'PR', 0, ch, f, u, True))
+    ys = [408, 386, 377] + [377 - 11 * (i + 1) for i in range(len(rows))]
+    [c.line(31, y, 812, y) for y in ys]; [c.line(x, 408 if i < 5 or i % 2 == 0 else 386, x, ys[-1]) for i, x in enumerate(xs)]
+    [t(x + 2, 396, s, 4.6) for x, s in ((31, 'Date'), (55, 'Type'), (79, 'Amount'), (104, 'Charges'))]
+    for i, f in enumerate(F):
+        x = 128 + 2 * w * i; t(x + 2, 402, 'SBI Life', 4.6); p = f.split(' '); t(x + 2, 396, ' '.join(p[:-1]), 4.6); t(x + 2, 390, p[-1], 4.6); t(x + 4, 379.5, 'NAV', 4.6); t(x + w + 3, 379.5, 'UNITS', 4.6)
+    for r, (d, code, a, ch, f, u, full) in enumerate(rows):
+        y = ys[r + 3] + 3.4; t(31.8, y, d, 4.2); t(58, y, code, 4.6); t(80.5, y, g(a), 4.6); t(106, y, g(ch), 4.6)
+        for i, v in enumerate(N): t(129.5 + 2 * w * i, y, g(round(v * f, 2)) if full or i == 1 else '0', 4.6); t(129.5 + 2 * w * i + w, y, g(u) if i == 1 else '0', 4.6)
+    y = ys[-1] - 14; last = 49.1273; bal = round(bal, 2); X = [31, 226, 422, 617, 812]
+    box([31, 226, 812], y - 11, y); box(X, y - 22, y - 11); box(X, y - 33, y - 22)
+    t(34, y - 8, 'Investment value'); t(230, y - 8, 'SBI Life Midcap Fund'); [t(x + 3, y - 19, s) for x, s in zip(X, ('In Rs.', 'NAV', 'Units', 'Allocation %'))]; [t(x + 3, y - 30, s) for x, s in zip(X, (f'{bal * last:.5f}', f'{last}', f'{bal:.2f}', '100'))]
+    print('CARE', bal, round(bal * last, 2)); t(32, y - 60, 'Transaction Code'); t(32, y - 70, 'OP - Opening Balance'); t(228, y - 70, 'PR - Risk Premium')
+pdf('sbi-life-care.pdf', sbi_life_care)

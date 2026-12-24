@@ -63,13 +63,14 @@ async function readCells(worker, page, rows, scale, say) {
       let text = '', doubt = false;
       if (box && navX != null && isZero(px, box)) text = '0';
       else if (box) {
-        const bw = box.x1 - box.x0 + 1, bh = box.y1 - box.y0 + 1, digits = navX != null && c.x0 >= navX - 2;
+        const bw = box.x1 - box.x0 + 1, bh = box.y1 - box.y0 + 1, digits = navX != null && r.cells.length >= 12 && c.x0 >= navX - 2;
         const lines = digits ? 1 : Math.max(1, Math.round(bh / 45)), up = Math.min(6, Math.max(0.5, (42 * lines) / bh)), pad = 24;
         cell.width = Math.round(bw * up) + pad * 2; cell.height = Math.round(bh * up) + pad * 2;
         c2.fillStyle = '#fff'; c2.fillRect(0, 0, cell.width, cell.height); c2.imageSmoothingQuality = 'high';
         c2.drawImage(canvas, x + box.x0, y + box.y0, bw, bh, pad, pad, Math.round(bw * up), Math.round(bh * up));
         text = await read(digits ? '7' : '6', digits);
         if (!text && digits) text = await read('10', true);
+        if (!digits && navX != null && r.cells.length < 12 && lines === 1 && /\d/.test(text) && !/[A-Za-z]{2}/.test(text)) text = await read('7', true);
         // nothing on the page proves an opening balance, so it has to read the same at another size
         if (digits && cells.some((q) => /^[O0Q]P$/i.test(q.text.trim()))) {
           const up2 = up * 1.35; cell.width = Math.round(bw * up2) + pad * 2; cell.height = Math.round(bh * up2) + pad * 2;
