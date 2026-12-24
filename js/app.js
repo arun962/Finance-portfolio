@@ -10,9 +10,12 @@ import * as M from './money.js';
 import * as A from './audit.js';
 import * as N from './navs.js';
 import { icon } from './icons.js';
+import * as Vault from './vault.js';
+import { showLock, autoLock } from './lock.js';
 import { candidatePasswords, PASSWORD_RULES } from './passwords.js';
 import { summary, hasCost, holdingValue, holdingXirr, goalStatus, upcoming, insights } from './insights.js';
 
+if (Vault.exists()) await showLock(true); // nothing below runs until the PIN is right
 let state = Store.load();
 const $ = (sel, root = document) => root.querySelector(sel);
 const main = $('#main');
@@ -96,6 +99,8 @@ function openForm(title, fields, values = {}, { okLabel = 'Save', extraHtml = ''
   $('#modal-title').textContent = title;
   $('#modal-ok').textContent = okLabel;
   $('#modal-body').innerHTML = `<div class="form-grid">${fields.map((f) => fieldHtml(f, values[f.key])).join('')}</div>${extraHtml}`;
+  dlg.returnValue = ''; // the last form's answer must not count for this one when it is dismissed with Back
+  $('#modal-cancel').onclick = () => dlg.close('cancel');
   dlg.showModal();
   return new Promise((resolve) => {
     dlg.addEventListener('close', function onClose() {
@@ -108,6 +113,7 @@ function openForm(title, fields, values = {}, { okLabel = 'Save', extraHtml = ''
         else if (f.type === 'number') out[f.key] = el.value === '' ? '' : +el.value;
         else out[f.key] = el.value.trim();
       }
+      if (fields.some((f) => f.type === 'password')) $('#modal-body').innerHTML = '';
       resolve(out);
     });
   });
@@ -243,6 +249,7 @@ const LEVEL_WORD = { critical: 'Urgent', serious: 'Important', warning: 'Soon', 
 function todoButton(t) {
   if (['sip-paid', 'card-paid', 'premium-paid'].includes(t.action)) return `<button class="btn small primary" data-action="${t.action}" data-id="${t.ref}">${t.label}</button>`;
   const dismiss = /^(part|dup|fee|miss|up|high|gap|sip):/.test(t.id) ? `<button class="btn small ghost" data-action="audit-ok" data-id="${esc(t.id)}">${t.action === 'sip-from' ? 'No' : 'It\'s fine'}</button>` : '';
+  if (t.action === 'set-pin') return `<span class="pair"><button class="btn small primary" data-action="set-pin">Set a PIN</button><button class="btn small ghost" data-action="audit-ok" data-id="gap:lock">Not now</button></span>`;
   if (t.action === 'see-txns') return `<span class="pair"><button class="btn small" data-action="see-txns" data-q="${esc(t.q || '')}" data-cat="${esc(t.cat || '')}" data-month="${t.month}">See</button>${dismiss}</span>`;
   if (t.action === 'sip-from') return `<span class="pair"><button class="btn small primary" data-action="sip-from" data-id="${esc(t.key)}">Yes</button>${dismiss}</span>`;
   if (dismiss) return `<span class="pair"><a class="btn small" href="#${t.action === 'add' ? 'add' : 'cards'}">${t.action === 'add' ? 'Add' : 'See'}</a>${dismiss}</span>`;
@@ -275,6 +282,7 @@ pages.dashboard = () => {
   }
   const S = summary(state);
   const todos = T.todoList(state, today());
+  if (!Vault.isOpen() && !state.audit?.ok?.['gap:lock']) todos.push({ id: 'gap:lock', level: 'info', title: 'Lock the app with a PIN', detail: 'Encrypts your records on this phone. Takes 20 seconds.', action: 'set-pin' });
   const prog = T.setupProgress(state);
   const ahead = Math.max(3, +state.settings.remindDaysAhead || 3);
   const later = upcoming(state, 30).filter((u) => u.inDays > ahead);
@@ -901,7 +909,7 @@ async function editTxn(id) {
     { key: 'all', label: `Use this for every ${M.payee(t.desc)} payment, now and later${same > 1 ? ` (${same} so far)` : ''}`, type: 'checkbox', default: true },
     ...(typed ? [{ key: 'amount', label: 'Amount', type: 'number', required: true }, { key: 'date', label: 'Date', type: 'date', required: true }] : []),
     { key: 'note', label: 'Note', wide: true }],
-  { cat: t.cat, amount: Math.abs(t.amount), date: t.date, note: t.note || '' }, { extraHtml: `<p class="muted small">${fmtDate(t.date)} · ${esc(acctName(t.acct))} · from ${srcWord[t.src] || t.src}<br>${esc(t.desc)}</p><button class="btn danger" value="delete" formnovalidate>Delete</button>` });
+  { cat: t.cat, amount: Math.abs(t.amount), date: t.date, note: t.note || '' }, { extraHtml: `<p class="muted small">${fmtDate(t.date)} · ${esc(acctName(t.acct))} · from ${srcWord[t.src] || t.src}<br>${esc(t.desc)}</p><button type="button" data-action="modal-delete" class="btn danger">Delete</button>` });
   if (!v) {
     if ($('#modal').returnValue !== 'delete') return;
     state.txns = state.txns.filter((x) => x !== t); persist(); render(); return toast('Deleted.');
@@ -967,10 +975,11 @@ pages.privacy = () => {
     ${row('file-text', 'Statements are opened here', 'The PDF is read on the phone and not kept. PAN, address, email and phone number are not saved.')}
     ${row('shield-check', 'Connections to other sites are blocked', 'The page tells your browser to refuse any connection except to the site it loads from. Only the app itself and the public price list come from there.')}
     ${row('trending-up', 'Your funds stay private too', 'The app downloads prices for every fund in India and picks yours on the phone.')}</ul></section>
+  <section class="card"><h2>PIN lock ${Vault.isOpen() ? '<span class="pill ok">On</span>' : '<span class="pill">Off</span>'}</h2>${lockCard()}</section>
   <section class="card"><h2>What to look after</h2><ul class="list">
-    ${row('lock', 'Anyone who can unlock your phone can open the app', 'The data is not separately encrypted. Keep a screen lock on.')}
+    ${Vault.isOpen() ? row('lock', 'Your PIN is the only key', 'If you forget it, only a backup can bring your data back. Six digits stop someone picking up your phone; use a longer one for stronger protection if the data itself is copied.') : row('lock', 'Anyone who can unlock your phone can open the app', 'The data is not encrypted yet. Set a PIN above.')}
     ${row('file-down', 'If the phone or browser data is lost, so is this', 'A backup is the only other copy. The backup file is readable by anyone who has it, so store it somewhere private.')}
-    ${row('credit-card', `${n ? plural(n, 'statement password') : 'No statement passwords'} remembered`, n ? 'Saved as plain text on this phone, never in backups.' : 'You can choose this when opening a locked PDF.')}</ul>
+    ${row('credit-card', `${n ? plural(n, 'statement password') : 'No statement passwords'} remembered`, n ? (Vault.isOpen() ? 'Encrypted with your PIN, never in backups.' : 'Saved as plain text on this phone until you set a PIN. Never in backups.') : 'You can choose this when opening a locked PDF.')}</ul>
     <div class="toolbar"><button class="btn primary" data-action="export-json">Save a backup</button>${n ? '<button class="btn" data-action="pw-forget">Forget passwords</button>' : ''}<button class="btn danger" data-action="reset">Erase everything</button></div></section>`;
 };
 
@@ -1162,6 +1171,7 @@ pages.settings = () => {
   <div class="card"><h2>Reminders</h2><div class="form-grid"><label class="field"><span>Warn me this many days ahead</span><input type="number" data-setting="remindDaysAhead" value="${esc(state.settings.remindDaysAhead)}"></label></div>
     <div class="toolbar"><button class="btn" data-action="enable-notify">${state.settings.notifications ? 'Browser alerts are on' : 'Turn on browser alerts'}</button><button class="btn" data-action="export-ics">Export calendar (.ics)</button></div>
     <p class="small muted">Browser alerts fire when Wealth OS is open. For alerts on your phone even when it's closed, import the .ics into Google Calendar.</p></div>
+  <div class="card"><h2>PIN lock</h2>${lockCard()}</div>
   <div class="card"><h2>Statement passwords</h2>
     <p class="small muted">${savedPasswords().length ? `${plural(savedPasswords().length, 'password')} remembered on this phone so your statements open without asking. They are not included in backups.` : 'None remembered. When you open a protected statement you can choose to remember the password that works, on this phone only.'}</p>
     ${savedPasswords().length ? '<button class="btn danger" data-action="pw-forget">Forget remembered passwords</button>' : ''}</div>
@@ -1255,6 +1265,37 @@ function remove(coll, id, what) {
   if (coll === 'holdings') state.sips.forEach((s) => { if (s.holdingId === id) s.holdingId = ''; });
   persist(); render();
 }
+
+// ---------- PIN lock ----------
+const PIN_NEW = [{ key: 'pin', label: 'New PIN (6 digits or more)', type: 'password', required: true, hint: 'Longer is stronger. Letters work too.' }, { key: 'again', label: 'Type it again', type: 'password', required: true }];
+const PIN_OLD = { key: 'old', label: 'Current PIN', type: 'password', required: true };
+async function setPin() {
+  const change = Vault.isOpen();
+  let title = change ? 'Change your PIN' : 'Lock the app with a PIN';
+  for (;;) {
+    const v = await openForm(title, change ? [PIN_OLD, ...PIN_NEW] : PIN_NEW, {}, { okLabel: change ? 'Change PIN' : 'Lock', extraHtml: '<div class="callout warn small">If you forget it, nobody can open your data, including us. Save a backup first and keep it private: the backup file is not locked.</div><button type="button" class="btn small" data-action="export-json">Save a backup</button>' });
+    if (!v) return;
+    const bad = Vault.weakPin(v.pin) || (v.pin !== v.again ? 'The two entries are different.' : '');
+    if (bad) { title = bad; continue; }
+    toast('Locking…');
+    try {
+      if (change && !(await Vault.unlock(v.old, false))) { title = 'The current PIN is not right.'; continue; }
+      persist();
+      await Vault.protect(v.pin);
+    } catch (e) { alert(`${e.message} Your data is still here.`); return; }
+    render(); return toast(change ? 'PIN changed.' : 'Locked with your PIN from now on.');
+  }
+}
+async function removePin() {
+  const v = await openForm('Turn off the PIN lock', [PIN_OLD], {}, { okLabel: 'Turn off', extraHtml: '<p class="small muted">Your data goes back to being stored without a lock.</p>' });
+  if (!v) return;
+  if (!(await Vault.unlock(v.old, false))) return toast('That PIN is not right.');
+  await Vault.unprotect(); render(); toast('PIN lock is off.');
+}
+const lockCard = () => (Vault.isOpen()
+  ? `<div class="toolbar"><button class="btn primary" data-action="lock-now">Lock now</button><button class="btn" data-action="set-pin">Change PIN</button><button class="btn" data-action="remove-pin">Turn off</button></div>
+    <label class="field" style="margin-top:12px"><span>Lock again after the app has been in the background for</span><select data-setting="lockAfter">${[1, 5, 15, 60].map((n) => `<option value="${n}" ${n === (+state.settings.lockAfter || 5) ? 'selected' : ''}>${n === 60 ? '1 hour' : plural(n, 'minute')}</option>`).join('')}</select></label>`
+  : '<p class="small muted">Encrypts your records and remembered statement passwords on this phone.</p><button class="btn primary" data-action="set-pin">Set a PIN</button>');
 
 // ---------- fund prices: the whole public list comes from this app's own site, matching happens here ----------
 let navs = null;
@@ -1371,12 +1412,8 @@ async function loadPdfJs() {
 }
 
 // Remembered statement passwords: opt-in, this phone only, never part of a backup or export.
-const PW_KEY = 'wealth-os:pw';
-const savedPasswords = () => { try { const a = JSON.parse(localStorage.getItem(PW_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
-function rememberPassword(pw) {
-  const list = [pw, ...savedPasswords().filter((x) => x !== pw)].slice(0, 8);
-  localStorage.setItem(PW_KEY, JSON.stringify(list));
-}
+const savedPasswords = Vault.readPasswords;
+const rememberPassword = (pw) => Vault.writePasswords([pw, ...savedPasswords().filter((x) => x !== pw)].slice(0, 8));
 
 const PW_FIELDS = [
   { key: 'pw', label: 'Password (if you know it)', type: 'text', wide: true, hint: 'Type it exactly as the bank gave it. Not sure? Leave this empty and fill in what you know below; the usual formats are tried for you.' },
@@ -1619,7 +1656,7 @@ const SAVE_SETUP = {
 const actions = {
   'toggle-nav': () => $('#nav').classList.toggle('open'),
   'load-demo': () => { if (state.holdings.length && !confirm('Replace your current data with demo data?')) return; state = Store.demoState(); persist(); render(); toast('Demo data loaded. Erase it from Settings when you are ready.'); },
-  reset: () => { if (!confirm('Erase all Wealth OS data in this browser? Export a backup first if you need it.')) return; state = Store.emptyState(); Store.save(state); localStorage.removeItem(PW_KEY); render(); },
+  reset: () => { if (!confirm('Erase all Wealth OS data in this browser? Export a backup first if you need it.')) return; state = Store.emptyState(); Vault.erase(); render(); toast('Everything is erased.'); },
   'export-json': () => Store.download(Store.exportJson(state), `wealth-os-backup-${todayIso()}.json`),
   'export-ics': () => { if (!state.sips.length && !state.cards.length) return toast('Add SIPs or cards first.'); Store.download(Store.buildIcs(state), 'wealth-os-reminders.ics'); toast('Calendar file downloaded — import it into your calendar app.'); },
   'enable-notify': async () => {
@@ -1689,6 +1726,10 @@ const actions = {
     if (h.premiumDue) { const d = F.parseDate(h.premiumDue); d.setMonth(d.getMonth() + (+h.premiumFreq || 12)); h.premiumDue = F.isoDate(d); }
     persist(); render(); toast('Premium recorded. Update the fund value when the next statement arrives.');
   },
+  'modal-delete': () => $('#modal').close('delete'),
+  'set-pin': () => setPin(),
+  'remove-pin': () => removePin(),
+  'lock-now': async () => { await Vault.flush(); location.reload(); },
   'hide-amounts': () => { state.settings.hideAmounts = !state.settings.hideAmounts; persist(); render(); },
   'intake-undo': () => undoBatch(),
   'intake-done': () => { state._result = null; render(); },
@@ -1736,7 +1777,7 @@ const actions = {
     persist(); render(); scrollTo(0, 0);
     toast(`Saved ${n} balance${n === 1 ? '' : 's'}. Net worth: ${short(summary(state).netWorth)}.`);
   },
-  'pw-forget': () => { localStorage.removeItem(PW_KEY); render(); toast('Remembered passwords removed.'); },
+  'pw-forget': () => { Vault.writePasswords([]); render(); toast('Remembered passwords removed.'); },
   'audit-ok': (el) => { ((state.audit ||= {}).ok ||= {})[el.dataset.id] = todayIso(); persist(); render(); },
   'see-txns': (el) => { state._month = el.dataset.month; state._q = el.dataset.q; state._cat = el.dataset.cat; location.hash = '#monthly'; setTimeout(() => $('#txns')?.scrollIntoView(), 80); },
   'sip-from': (el) => {
@@ -1850,6 +1891,8 @@ function render() {
 }
 addEventListener('hashchange', () => { hideTip(); $('#nav').classList.remove('open'); state._lessonId = null; if (location.hash !== '#setup') state._setupStep = undefined; render(); main.focus({ preventScroll: true }); scrollTo(0, 0); });
 
+Vault.whenFails((e) => alert(`Your last change was not saved: ${e.message}`));
+autoLock(() => +state.settings.lockAfter || 5);
 render();
 openShared().catch((e) => console.warn('Shared files could not be opened', e));
 notifyIfDue();
@@ -1863,6 +1906,6 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadOne) return;
     const busy = batch || reviewing() || $('#modal').open || [...document.querySelectorAll('#spend-form input:not([type=radio]):not([type=date]), textarea')].some((x) => x.value);
-    if (busy) toast('A new version is ready. Reopen the app to get it.'); else location.reload();
+    if (busy) toast('A new version is ready. Reopen the app to get it.'); else Vault.flush().then(() => location.reload());
   });
 }

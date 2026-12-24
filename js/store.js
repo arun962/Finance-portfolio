@@ -1,7 +1,6 @@
 // State, persistence (localStorage), backup import/export and calendar (.ics) export.
 import { isoDate } from './finance.js';
-
-const KEY = 'wealth-os:v1';
+import { readState, writeState } from './vault.js';
 
 export const ASSET_CLASSES = {
   equity: 'Equity',
@@ -73,7 +72,7 @@ export function emptyState() {
 
 export function load() {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readState();
     if (!raw) return emptyState();
     return migrate(JSON.parse(raw));
   } catch (e) {
@@ -100,7 +99,7 @@ export function migrate(s) {
 }
 
 export function save(state) {
-  localStorage.setItem(KEY, JSON.stringify(state));
+  writeState(JSON.stringify(state));
 }
 
 export function exportJson(state) {

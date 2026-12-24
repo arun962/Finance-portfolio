@@ -71,6 +71,8 @@ js/caspdf.js          CAMS/KFintech CAS PDF reader (port of casparser's parser, 
 js/statements.js      Bank / card / EPF / NPS / insurance statement readers (PDF lines or spreadsheet rows)
 js/ledger.js          Month-by-month ledger and the Month by month calculations
 js/passwords.js       Statement-PDF password formats (SBI e-mail/YONO, Canara, card bills) tried from facts you type once
+js/vault.js           PIN lock and encrypted storage (tested)
+js/lock.js            lock screen
 js/navs.js            fund prices matched on the phone (tested)
 js/icons.js           icons (Lucide, ISC)
 js/audit.js           automatic checks and what is learnt from statements (tested)
@@ -89,7 +91,7 @@ vendor/pdfjs/         PDF.js 6.5 (Mozilla, Apache-2.0), loaded only when you pic
 
 ## Privacy
 
-Everything is stored in `localStorage` in your browser, unencrypted beyond the phone's own protection. The page's Content-Security-Policy makes the browser refuse connections to any other site. Fund prices come from `navs.json`, the full public AMFI list published with the site by a daily build (`tools/fetch-navs.mjs`), so nobody can tell which funds you hold. Export backups and keep them private.
+Everything is stored in `localStorage` in your browser. With the PIN lock on, records and remembered statement passwords are kept as one AES-256-GCM block whose key is derived from the PIN (PBKDF2-SHA-256, 600,000 rounds) and held only in memory; a forgotten PIN cannot be recovered. Backup files are not encrypted. The page's Content-Security-Policy makes the browser refuse connections to any other site. Fund prices come from `navs.json`, the full public AMFI list published with the site by a daily build (`tools/fetch-navs.mjs`), so nobody can tell which funds you hold. Export backups and keep them private.
 
 ## Disclaimer
 
