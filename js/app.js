@@ -11,6 +11,7 @@ import * as A from './audit.js';
 import * as N from './navs.js';
 import * as An from './analytics.js';
 import * as R from './remind.js';
+import * as G from './guide.js';
 import { icon } from './icons.js';
 import { parseFolio } from './folio.js';
 import { disguise } from './layout.js';
@@ -257,6 +258,7 @@ function todoButton(t) {
   if (['sip-paid', 'card-paid', 'premium-paid', 'emi-paid', 'rem-done'].includes(t.action)) return `<button class="btn small primary" data-action="${t.action}" data-id="${t.ref}">${t.label}</button>`;
   const dismiss = /^(part|dup|fee|miss|up|high|gap|sip):/.test(t.id) ? `<button class="btn small ghost" data-action="audit-ok" data-id="${esc(t.id)}">${t.action === 'sip-from' ? 'No' : 'It\'s fine'}</button>` : '';
   if (t.action === 'set-pin') return `<span class="pair"><button class="btn small primary" data-action="set-pin">Set a PIN</button><button class="btn small ghost" data-action="audit-ok" data-id="gap:lock">Not now</button></span>`;
+  if (t.action === 'backup') return `<span class="pair"><button class="btn small primary" data-action="export-json">Save</button><button class="btn small ghost" data-action="audit-ok" data-id="gap:backup:${t.month}">Not now</button></span>`;
   if (t.action === 'see-txns') return `<span class="pair"><button class="btn small" data-action="see-txns" data-q="${esc(t.q || '')}" data-cat="${esc(t.cat || '')}" data-month="${t.month}">See</button>${dismiss}</span>`;
   if (t.action === 'sip-from') return `<span class="pair"><button class="btn small primary" data-action="sip-from" data-id="${esc(t.key)}">Yes</button>${dismiss}</span>`;
   if (dismiss) return `<span class="pair"><a class="btn small" href="#${t.action === 'add' ? 'add' : 'cards'}">${t.action === 'add' ? 'Add' : 'See'}</a>${dismiss}</span>`;
@@ -320,8 +322,9 @@ pages.dashboard = () => {
     <div class="hero-row"><div><small>Investments</small><b>${short(S.assets - S.byClass.cash)}</b></div><div><small>In the bank</small><b>${short(S.byClass.cash)}</b></div><div><small>You owe</small><b>${short(S.loans + S.cardDebt)}</b></div></div>
   </section>
   ${resultHtml()}
+  ${!state.settings.guideSeen ? `<section class="card lesson-mini">${chip('compass')}<div class="grow"><b>New: a quick tour and guide</b><div class="muted small">See what each screen does in a minute</div></div><span class="pair"><button class="btn small primary" data-action="tour">Start</button><button class="btn small ghost" data-action="guide-off">Hide</button></span></section>` : ''}
   <section class="tiles4">
-    ${tile('monthly', 'shopping-bag', `Spent in ${mon}`, flows.length ? short(mv.spending) : '—', flows.length ? (base ? `${short(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than ${pc ? 'by this day in ' : ''}${L.monthLabel(L.prevMonth(m)).split(' ')[0]}` : `${short(mv.moneyIn)} came in`) : 'Add a statement')}
+    ${tile('monthly', 'shopping-bag', `Spent in ${mon}`, flows.length ? short(mv.spending) : '—', flows.length ? (base && Math.abs(diff) < 1 ? 'same as last month' : base ? `${short(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than ${pc ? 'by this day in ' : ''}${L.monthLabel(L.prevMonth(m)).split(' ')[0]}` : `${short(mv.moneyIn)} came in`) : 'Add a statement')}
     ${tile('monthly', 'piggy-bank', `Left over in ${mon}`, flows.length ? short(mv.moneyIn - mv.spending - mv.invested) : '—', flows.length ? `after ${short(mv.invested)} invested` : 'Add a statement')}
     ${tile('holdings', 'trending-up', 'Gains and interest', S.invested || S.bankInterest ? `<span class="${signCls(gained)}">${short(gained)}</span>` : '—', S.bankInterest ? `with ${short(S.bankInterest)} bank interest` : S.invested ? `${Number.isFinite(S.portfolioXirr) ? `${pct(S.portfolioXirr)} a year` : `${pct(gainPct)} on ${short(S.invested)}`}` : 'Add investments')}
     ${tile('cards', 'credit-card', 'Next card bill', bill ? short(bill.amount) : state.cards.length ? 'All paid' : '—', bill ? `due ${F.parseDate(bill.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : state.cards.length ? 'nothing due' : 'Add a card bill')}
@@ -439,7 +442,7 @@ pages.sips = () => {
   <div class="card"><h2>Your SIPs ${total ? `<span class="muted small">· ${money(total)} a month</span>` : ''}</h2>${rows ? `<ul class="list">${rows}</ul>` : '<div class="muted small">No SIPs yet. Add each one with its debit date and you\'ll be reminded every month.</div>'}</div>
   ${auto.length ? `<div class="card"><h2>Other monthly payments <span class="muted small">· ${money(auto.reduce((a, r) => a + r.amount, 0))} a month</span></h2><p class="small muted">Found in your statements. Tap Remind for the ones you pay yourself.</p>
     <ul class="list">${auto.map((r) => `<li>${chip(CAT_ICON[r.cat] || 'circle-ellipsis')}<div class="grow"><b>${esc(r.name)}</b><div class="muted small">${money(r.amount)} around the ${ordinal(r.day)}</div></div><button class="btn small" data-action="rem-from" data-id="${esc(r.key)}">Remind</button></li>`).join('')}</ul></div>` : ''}
-  <div class="card"><h2>Alerts when the app is closed</h2>
+  <div class="card" data-tour="calendar"><h2>Alerts when the app is closed</h2>
     ${calOld ? '<div class="callout warn small">Your reminders changed since you added them to the calendar. Add them again.</div>' : cal ? `<div class="callout small">Added to your calendar ${agoWords(cal.on)}.</div>` : ''}
     <p class="small">Puts a year of 9 am events in your phone's calendar: 3 days before a card bill and on the day, 1 day before a SIP, 2 before an EMI, 7 before a premium.</p>
     <label class="check small"><input type="checkbox" data-calnames ${state.settings.calNames ? 'checked' : ''}> Show names such as the card or fund. Leave this off if your calendar syncs to Google. Amounts are never included.</label>
@@ -931,7 +934,7 @@ function trendsPage() {
   <div class="card"><h2>Money in and out</h2>${flowChart(t.months)}</div>
   ${moved.length ? `<div class="card"><h2>What changed in ${short3(last)}</h2><ul class="list">${moved.map((c) => `<li>${chip(CAT_ICON[c.cat] || 'circle-ellipsis')}<div class="grow"><b>${esc(c.cat)}</b><div class="muted small">${money(c.by[n - 1])}, usually ${money(c.usual)}</div></div><b class="${c.change > 0 ? 'neg' : 'pos'}">${c.change > 0 ? '▲' : '▼'} ${money(Math.abs(c.change))}</b></li>`).join('')}</ul></div>` : ''}
   <div class="card"><h2>Spending by category</h2><div class="scroll-x"><table class="heat"><thead><tr><th>Category</th>${t.months.map((m) => `<th>${short3(m)}</th>`).join('')}</tr></thead><tbody>${t.cats.map((c) => { const top = Math.max(1, ...c.by); return `<tr><th>${esc(c.cat)}</th>${c.by.map((x) => `<td><i style="opacity:${(0.32 * x / top).toFixed(2)}"></i><span>${x ? short(x) : '–'}</span></td>`).join('')}</tr>`; }).join('')}</tbody><tfoot><tr><th>Total</th>${vs.map((v) => `<td><span>${short(v.spending)}</span></td>`).join('')}</tr></tfoot></table></div><p class="small muted">Darker means higher for that category.</p></div>
-  ${reg.length ? `<div class="card"><h2>Regular payments</h2><ul class="list">${reg.map((r) => `<li>${chip(CAT_ICON[r.cat] || 'circle-ellipsis')}<div class="grow"><b>${esc(r.name)}</b><div class="muted small">around the ${ordinal(r.day)}, ${esc(acctName(r.acct))}</div></div><b>${money(r.amount)}</b></li>`).join('')}</ul></div>` : ''}
+  ${reg.length ? `<div class="card"><h2>Regular payments <span class="muted small">· about ${short(reg.reduce((a, r) => a + r.amount, 0) * 12)} a year</span></h2><ul class="list">${reg.map((r) => `<li>${chip(CAT_ICON[r.cat] || 'circle-ellipsis')}<div class="grow"><b>${esc(r.name)}</b><div class="muted small">around the ${ordinal(r.day)}, ${esc(acctName(r.acct))}</div></div><b>${money(r.amount)}</b></li>`).join('')}</ul></div>` : ''}
   ${who.length ? `<div class="card"><h2>Who you paid most</h2><p class="small muted">${n > 1 ? `Last ${Math.min(3, n)} months` : L.monthLabel(last)}</p><ul class="bars">${who.map((p) => `<li><span class="bar-head"><span>${esc(p.name)} <small class="muted">${plural(p.count, 'payment')}</small></span><b>${money(p.total)}</b></span>${meter(p.total / who[0].total)}</li>`).join('')}</ul></div>` : ''}
   ${e.bank.length || e.epf.length ? earnedCard() : ''}`;
 }
@@ -1014,7 +1017,7 @@ pages.add = () => {
     <label class="field"><span>Paid from</span><select name="acct">${accts.map(([k, l]) => `<option value="${k}" ${k === last ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
     <button class="btn primary big" type="submit">Save</button>
   </form>
-  <div class="card"><h2>Add statements</h2>
+  <div class="card" data-tour="files"><h2>Add statements</h2>
     <p class="muted small">Pick all your PDFs together: bank, card, EPF, NPS, insurance, Groww. Ones from accounts you already have are saved by themselves.</p>
     <label class="btn big block">Pick files<input type="file" accept=".pdf,.xlsx,.xls,.csv,.json,application/pdf" data-importfile multiple hidden></label>
     ${/Android/i.test(navigator.userAgent) ? '<p class="small"><b>Quicker:</b> open the statement in Gmail or Files, tap <b>Share</b> and choose <b>Wealth OS</b>. The app must be on your home screen.</p>' : ''}
@@ -1087,13 +1090,115 @@ function savePaste() {
 // ---------- more ----------
 pages.more = () => {
   const groups = [
-    ['Everyday', [['sips', 'bell', 'Reminders', 'SIPs, card dues, premiums'], ['cards', 'credit-card', 'Credit cards', 'Best card to use, due dates'], ['update', 'pencil', 'Balances', 'FD, RD, PPF and loans'], ['setup', 'landmark', 'Accounts', 'Add or change what you have']]],
-    ['Plan and learn', [['planner', 'target', 'Goals', 'How much SIP each goal needs'], ['learn', 'book-open', 'Learn', 'A 5-minute lesson a day'], ['journal', 'notebook-pen', 'Notes', 'Ideas and monthly reviews'], ['trading', 'chart-candlestick', 'Trading', 'Trades, position size, rules']]],
-    ['Your data', [['privacy', 'shield-check', 'Privacy and safety', 'Where your data is, who can see it'], ['settings', 'settings', 'Settings and backup', 'Profile, targets, export'], ['import', 'file-down', 'Import files', 'Broker reports and backups']]],
+    ['Everyday', [['sips', 'bell', 'Reminders', 'SIPs, card dues, premiums'], ['cards', 'credit-card', 'Credit cards', 'Best card to use, due dates'], ['update', 'pencil', 'Balances', 'FD, RD, PPF and loans'], ['setup', 'landmark', 'Accounts', 'Add or change what you have'], ['guide', 'compass', 'Guide', 'How everything works, with a tour']]],
+    ['Plan and learn', [['year', 'chart-pie', 'Year', 'April to March, tax-time figures'], ['planner', 'target', 'Goals', 'How much SIP each goal needs'], ['learn', 'book-open', 'Learn', 'A 5-minute lesson a day'], ['journal', 'notebook-pen', 'Notes', 'Ideas and monthly reviews'], ['trading', 'chart-candlestick', 'Trading', 'Trades, position size, rules']]],
+    ['Your data', [['privacy', 'shield-check', 'Privacy and safety', 'Where your data is, who can see it'], ['family', 'umbrella', 'Family sheet', 'Accounts and nominees on one page'], ['settings', 'settings', 'Settings and backup', 'Profile, targets, export'], ['import', 'file-down', 'Import files', 'Broker reports and backups']]],
   ];
   return `<div class="page-head"><h1>More</h1></div>
   ${groups.map(([g, items]) => `<section class="card menu"><h2>${g}</h2><ul class="list">${items.map(([t, i, l, d]) => `<li><a href="#${t}">${chip(i)}<span class="grow"><b>${l}</b><small class="muted">${d}</small></span>${icon('chevron-right', 'go')}</a></li>`).join('')}</ul></section>`).join('')}`;
 };
+
+let storageKept = false; // Chrome promised not to clear this site's data on its own
+
+/** April to March on one page. */
+pages.year = () => {
+  const ys = An.years(state, todayIso()), from = ys.includes(state._fy) ? state._fy : ys[0], v = An.yearView(state, from, todayIso());
+  const kept = v.moneyIn > 0 ? ((v.moneyIn - v.spending) / v.moneyIn) * 100 : NaN, top = Math.max(1, ...v.cats.map(([, x]) => x)), any = v.moneyIn || v.spending || v.invested;
+  const line = (l, x, sub) => `<li><div class="grow">${l}${sub ? `<div class="muted small">${sub}</div>` : ''}</div><b>${money(x)}</b></li>`;
+  const tax = [...v.interest.map((i) => line(`Interest from ${esc(i.name)}`, i.amount, 'Counts as income')), v.epfIn ? line('Paid into EPF', v.epfIn, 'Your share and your employer\'s') : '', v.epfInterest ? line('EPF interest credited', v.epfInterest) : '', v.premiums ? line('Insurance premiums', v.premiums, 'All payments filed under Insurance') : ''].filter(Boolean);
+  const head = `<div class="page-head"><h1>Year</h1><select data-fy aria-label="Financial year" style="width:auto">${ys.map((y) => `<option value="${y}" ${y === from ? 'selected' : ''}>${An.fyLabel(y)}</option>`).join('')}</select></div>`;
+  if (!any && !tax.length) return `${head}<div class="card"><h2>Nothing recorded for ${v.label}</h2><p class="muted">Add statements from that year to see it here.</p><a class="btn primary" href="#add">Add</a></div>`;
+  return `${head}
+  <div class="card hero monthly-hero"><div class="label">Spent in ${v.label}</div><div class="big">${money(v.spending)}</div>
+    <div class="hero-row"><div><small>Came in</small><b>${short(v.moneyIn)}</b></div><div><small>Invested</small><b>${short(v.invested)}</b></div><div><small>Not spent</small><b>${pct(kept, 0)}</b></div></div></div>
+  ${v.empty.length ? `<div class="callout small">No statements for ${v.empty.map((m) => L.monthLabel(m).split(' ')[0]).join(', ')}, so the totals leave those months out.</div>` : ''}
+  ${tax.length ? `<div class="card"><h2>Useful at tax time</h2><ul class="list">${tax.join('')}</ul><p class="small muted">From the statements you have added. What is taxed or deductible depends on your tax regime, so check with your Form 26AS, AIS or a tax adviser.</p></div>` : ''}
+  <div class="card"><h2>Month by month</h2><div class="scroll-x"><table class="year"><thead><tr><th>Month</th><th class="r">In</th><th class="r">Spent</th><th class="r">Invested</th></tr></thead><tbody>${v.byMonth.map((m) => `<tr><th>${L.monthLabel(m.month).split(' ')[0]}</th>${[m.moneyIn, m.spending, m.invested].map((x) => `<td class="r">${x ? short(x) : '–'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
+  ${v.cats.length ? `<div class="card"><h2>Where it went</h2><ul class="bars">${v.cats.map(([k, x]) => `<li><span class="bar-head"><span>${esc(k)} <small class="muted">${pct((x / v.spending) * 100, 0)}</small></span><b>${money(x)}</b></span>${meter(x / top)}</li>`).join('')}</ul></div>` : ''}
+  <div class="toolbar"><button class="btn" data-action="export-csv">Download transactions</button><button class="btn" data-action="print-page">Print or save as PDF</button></div>`;
+};
+
+/** What exists and where, for someone who has to find it without you. No passwords, no amounts unless asked. */
+pages.family = () => {
+  const f = state.family || {}, show = state._famValues, own = state.holdings, missing = own.filter((h) => !h.nominee).length;
+  const idOf = (h) => (h.policyNo ? `Policy ${esc(h.policyNo)}` : h.last4 ? `Account ending ${esc(h.last4)}` : h.pran ? `PRAN ending ${esc(h.pran.slice(-4))}` : h.memberId ? `Member ID ending ${esc(h.memberId.slice(-4))}` : '');
+  const area = (k, l, ph) => `<label class="field"><span>${l}</span><textarea data-family="${k}" rows="3" placeholder="${ph}">${esc(f[k] || '')}</textarea></label><p class="print-only pre">${esc(f[k] || '')}</p>`;
+  return `<div class="page-head"><div><h1>Family sheet</h1><div class="muted">What you have and where it is, for someone who may need to find it one day.</div></div></div>
+  ${own.length ? `<div class="card"><h2>Accounts</h2>${missing ? `<p class="small muted no-print">${plural(missing, 'account')} without a nominee written here. Check the real nominee in each app or with the bank.</p>` : ''}
+    <ul class="list">${own.map((h) => `<li class="fam"><div class="grow"><b>${esc(h.name)}</b><div class="muted small">${[esc(HOLDING_TYPES[h.type]?.label || h.type), h.account && !h.name.includes(h.account) ? esc(h.account) : '', idOf(h), +h.sumAssured ? `cover ${short(h.sumAssured)}` : '', show ? money(holdingValue(h)) : ''].filter(Boolean).join(' · ')}</div></div>
+      <label class="field"><span>Nominee</span><input data-nominee="${h.id}" value="${esc(h.nominee || '')}" placeholder="Name"></label></li>`).join('')}</ul></div>` : `<div class="card"><p>Add your accounts first and they will be listed here.</p><a class="btn primary" href="#setup">Add accounts</a></div>`}
+  ${state.cards.length + state.liabilities.length ? `<div class="card"><h2>To be paid off</h2><ul class="list">${state.cards.map((c) => `<li><div class="grow"><b>${esc(c.name)}</b><div class="muted small">Credit card${show ? ` · ${money(c.outstanding)} owed` : ''}</div></div></li>`).join('')}${state.liabilities.map((l) => `<li><div class="grow"><b>${esc(l.name)}</b><div class="muted small">Loan${show ? ` · ${money(l.outstanding)} left` : ''}</div></div></li>`).join('')}</ul></div>` : ''}
+  <div class="card"><h2>For whoever reads this</h2>${area('contacts', 'Who to call', 'Insurance agent, office HR for EPF, a trusted friend')}${area('papers', 'Where the papers are', 'Policy documents, FD receipts, property papers')}
+    <p class="small muted">Money that was missed can be looked up later: RBI's UDGAM website covers unclaimed bank deposits.</p></div>
+  <div class="card no-print"><label class="check small"><input type="checkbox" data-famvalues ${show ? 'checked' : ''}> Include today's amounts</label>
+    <button class="btn primary" data-action="print-page">Print or save as PDF</button><p class="small muted">Don't write passwords or PINs here. The printed copy or PDF is not locked, so give it only to someone you trust.</p></div>`;
+};
+
+/** First steps, ticked off from what is really there. */
+function firstSteps() {
+  const s = state;
+  return [
+    ['Add your first statement', s.txns.some((t) => t.src === 'stmt') || s.holdings.length > 0, 'add', 'Bank or card PDF, or your Groww file'],
+    ['Add the rest of your accounts', s.holdings.length + s.cards.length >= 3, 'setup', 'EPF, NPS, policies, cards, FDs'],
+    ['Say what your unknown payments were for', s.txns.length > 0 && !An.unsorted(s, shownMonth()).groups.length, 'monthly', 'Once per person or shop'],
+    ['Put due dates in your calendar', !!s.settings.calendar, 'sips', 'So you hear about them with the app closed'],
+    ['Set a PIN and save a backup', Vault.isOpen() && !!s.settings.lastBackup, 'privacy', 'Keeps others out and your data safe'],
+  ];
+}
+pages.guide = () => {
+  const steps = firstSteps(), done = steps.filter((x) => x[1]).length;
+  return `<div class="page-head"><div><h1>Guide</h1><div class="muted">How to use Wealth OS, in plain words.</div></div><button class="btn primary" data-action="tour">Show me around</button></div>
+  <input type="search" data-guideq placeholder="Search the guide" aria-label="Search the guide">
+  <div id="guide-body">
+  <section class="card" data-g><div class="row-between"><h2>First-time setup</h2><span class="muted small">${done} of ${steps.length} done</span></div>
+    <ol class="steps">${steps.map(([l, ok, tab, sub]) => `<li class="${ok ? 'done' : ''}"><a href="#${tab}"><span class="grow"><b>${l}</b><small class="muted">${ok ? 'Done' : sub}</small></span>${icon(ok ? 'circle-check' : 'chevron-right')}</a></li>`).join('')}</ol></section>
+  <section class="card" data-g><h2>Once a month</h2><ol class="small routine">
+    <li>Download last month's PDFs: bank, both cards, and any that changed.</li><li>Open <a href="#add">Add</a> and pick them all together.</li>
+    <li>On <a href="#dashboard">Home</a>, clear the <b>Needs you</b> list.</li><li>In <a href="#monthly">Money</a>, sort any unknown payments.</li><li>Save a <a href="#privacy">backup</a>.</li></ol></section>
+  <h2 class="g-head">Screen by screen</h2>
+  ${G.SECTIONS.map((s) => `<details class="card guide" data-g id="g-${s.id}"><summary>${chip(s.icon)}<span class="grow"><b>${s.title}</b><small class="muted">${s.lead}</small></span></summary>
+    <ol>${s.steps.map((x) => `<li>${x}</li>`).join('')}</ol>${s.notes.length ? `<div class="callout small"><b>Good to know</b><ul>${s.notes.map((x) => `<li>${x}</li>`).join('')}</ul></div>` : ''}<a class="btn small" href="#${s.id}">Open ${s.title}</a></details>`).join('')}
+  <h2 class="g-head">Questions</h2>
+  ${G.FAQ.map(([q, a]) => `<details class="card guide" data-g><summary><span class="grow"><b>${q}</b></span></summary><p>${a}</p></details>`).join('')}
+  <section class="card" data-g><h2>Words used in the app</h2><dl class="words">${G.WORDS.map(([w, d]) => `<div><dt>${w}</dt><dd>${d}</dd></div>`).join('')}</dl></section></div>
+  <p id="guide-none" class="empty" hidden>Nothing found. Try a shorter word.</p>`;
+};
+function filterGuide(q) {
+  const k = q.trim().toLowerCase(); let n = 0;
+  document.querySelectorAll('#guide-body [data-g]').forEach((el) => { const hit = !k || el.textContent.toLowerCase().includes(k); el.hidden = !hit; if (hit) n++; if (el.tagName === 'DETAILS') el.open = !!k && hit; });
+  document.querySelectorAll('#guide-body .g-head').forEach((el) => { el.hidden = !!k; });
+  $('#guide-none').hidden = n > 0;
+}
+
+// ---------- the live tour ----------
+let tour = null; // {i, box}
+const tourAt = () => (tour ? G.TOUR[tour.i].tab : currentTab());
+function tourEnd() {
+  if (!tour) return;
+  tour.box.remove(); tour = null;
+  document.querySelectorAll('.tour-on').forEach((el) => el.classList.remove('tour-on'));
+}
+function tourGo(i) {
+  if (i < 0 || i >= G.TOUR.length) { tourEnd(); if (i > 0) { state.settings.guideSeen = true; persist(); toast('That is the tour. The full guide is under More.'); } return; }
+  const s = G.TOUR[i];
+  if (!tour) {
+    const box = document.createElement('div');
+    box.id = 'tour'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Tour');
+    box.addEventListener('click', (e) => { const go = e.target.closest('[data-go]')?.dataset.go; if (go === 'end') tourEnd(); else if (go) tourGo(tour.i + +go); });
+    box.addEventListener('keydown', (e) => { if (e.key === 'Escape') tourEnd(); });
+    document.body.append(box); tour = { i, box };
+  }
+  tour.i = i;
+  tour.box.innerHTML = `<small class="muted">${i + 1} of ${G.TOUR.length}</small><h2>${s.title}</h2><p aria-live="polite">${s.text}</p><div class="row-between"><button class="btn small ghost" data-go="end">Close</button><span class="pair">${i ? '<button class="btn small" data-go="-1">Back</button>' : ''}<button class="btn small primary" data-go="1">${i === G.TOUR.length - 1 ? 'Finish' : 'Next'}</button></span></div>`;
+  const point = () => {
+    document.querySelectorAll('.tour-on').forEach((el) => el.classList.remove('tour-on'));
+    const el = $(s.at, main); if (!el || !tour) return;
+    el.classList.add('tour-on');
+    scrollTo(0, Math.max(0, el.getBoundingClientRect().top + scrollY - 16));
+    $('[data-go="1"]', tour.box).focus({ preventScroll: true });
+  };
+  if (currentTab() !== s.tab) { location.hash = `#${s.tab}`; setTimeout(point, 60); } else point();
+}
 
 pages.privacy = () => {
   const kb = Math.round(Object.keys(localStorage).filter((k) => k.startsWith('wealth-os')).reduce((a, k) => a + localStorage.getItem(k).length, 0) / 1024);
@@ -1109,7 +1214,8 @@ pages.privacy = () => {
   <section class="card"><h2>PIN lock ${Vault.isOpen() ? '<span class="pill ok">On</span>' : '<span class="pill">Off</span>'}</h2>${lockCard()}</section>
   <section class="card"><h2>What to look after</h2><ul class="list">
     ${Vault.isOpen() ? row('lock', 'Your PIN is the only key', 'If you forget it, only a backup can bring your data back. Six digits stop someone picking up your phone; use a longer one for stronger protection if the data itself is copied.') : row('lock', 'Anyone who can unlock your phone can open the app', 'The data is not encrypted yet. Set a PIN above.')}
-    ${row('file-down', 'If the phone or browser data is lost, so is this', 'A backup is the only other copy. The backup file is readable by anyone who has it, so store it somewhere private.')}
+    ${row('file-down', 'If the phone or browser data is lost, so is this', `${state.settings.lastBackup ? `Last backup ${agoWords(state.settings.lastBackup)}.` : 'You have not saved a backup yet.'} Give it a password so nobody else can open the file.`)}
+    ${row('circle-check', storageKept ? 'Your phone will not clear this by itself' : 'Add the app to your home screen', storageKept ? 'Chrome has agreed to keep this data even when space runs low. Clearing Chrome\'s data yourself still erases it.' : 'Chrome may clear a website\'s data if the phone runs very low on space. It rarely does this to installed apps.')}
     ${row('credit-card', `${n ? plural(n, 'statement password') : 'No statement passwords'} remembered`, n ? (Vault.isOpen() ? 'Encrypted with your PIN, never in backups.' : 'Saved as plain text on this phone until you set a PIN. Never in backups.') : 'You can choose this when opening a locked PDF.')}</ul>
     <div class="toolbar"><button class="btn primary" data-action="export-json">Save a backup</button>${n ? '<button class="btn" data-action="pw-forget">Forget passwords</button>' : ''}<button class="btn danger" data-action="reset">Erase everything</button></div></section>`;
 };
@@ -1120,10 +1226,10 @@ pages.planner = () => {
   const plan = F.rebalancePlan(S.byClass, cur.targetAllocation, +state._newMoney || 0);
   const goals = state.goals.map((g) => {
     const st = goalStatus(g);
-    return `<tr><td><b>${esc(g.name)}</b><div class="muted small">${esc(g.priority || '')} priority · ${g.targetYear} · ${pct(+g.inflation, 0)} inflation · ${pct(+g.expectedReturn, 1)} return</div>${meter(st.pct, `${pct(st.pct * 100, 0)} funded on current plan`, st.pct < 0.8 ? 'warn' : '')}</td>
-      <td class="r">${short(g.target)}<div class="small muted">today's ₹</div></td><td class="r">${short(st.future)}</td><td class="r">${short(st.projected)}</td>
-      <td class="r">${money(g.monthly)}</td><td class="r ${st.gap > 0 ? 'neg' : 'pos'}">${money(st.need)}</td>
-      <td><div class="toolbar"><button class="btn small" data-action="edit-goal" data-id="${g.id}">Edit</button><button class="btn small danger" data-action="del-goal" data-id="${g.id}">✕</button></div></td></tr>`;
+    const fact = (k, v) => `<div><div class="label">${k}</div><b>${v}</b></div>`;
+    return `<li class="goal"><div class="grow"><div class="row-between"><b>${esc(g.name)}</b><b>${short(g.target)}</b></div><div class="muted small">${g.priority ? `${esc(g.priority)} priority · ` : ''}by ${esc(g.targetYear)} · ${pct(+g.inflation || 0, 0)} inflation · ${pct(+g.expectedReturn || 0, 1)} return</div>${meter(st.pct, `${pct(st.pct * 100, 0)} funded on current plan`, st.pct < 0.8 ? 'warn' : '')}
+      <div class="facts">${fact(`Needed in ${esc(g.targetYear)}`, short(st.future)) + fact('On course for', short(st.projected)) + fact('Your SIP', money(g.monthly)) + fact('SIP needed', `<span class="${st.gap > 0 ? 'neg' : 'pos'}">${money(st.need)}</span>`)}</div>
+      <div class="toolbar"><button class="btn small" data-action="edit-goal" data-id="${g.id}">Edit</button><button class="btn small danger" data-action="del-goal" data-id="${g.id}" aria-label="Delete goal">✕</button></div></div></li>`;
   }).join('');
   const c = state._calc || { monthly: 10000, rate: 12, years: 15, step: 10, lump: 0 };
   const fv = F.sipFutureValue(c.monthly, c.rate, c.years, c.step) + F.lumpsumFV(c.lump, c.rate, c.years);
@@ -1132,7 +1238,7 @@ pages.planner = () => {
   return `
   <div class="page-head"><div><h1>Strategic planner</h1><div class="muted">Goals, SIP maths, rebalancing and your financial-independence number.</div></div>
     <div class="toolbar"><button class="btn primary" data-action="add-goal">+ Add goal</button></div></div>
-  <div class="card"><h2>Goals</h2><div class="table-wrap">${state.goals.length ? `<table><thead><tr><th>Goal</th><th class="r">Target</th><th class="r">Inflated target</th><th class="r">Projected</th><th class="r">Your SIP</th><th class="r">SIP needed</th><th></th></tr></thead><tbody>${goals}</tbody></table>` : '<div class="empty">Add goals like emergency fund, house, children\'s education, retirement.</div>'}</div>
+  <div class="card"><h2>Goals</h2><div>${state.goals.length ? `<ul class="list">${goals}</ul>` : '<div class="empty">Add goals like emergency fund, house, children\'s education, retirement.</div>'}</div>
     <p class="small muted">"SIP needed" is a flat monthly amount from today, after counting what is already saved for the goal. Short goals (&lt;3 years) should use a low return (6–7%) because the money belongs in debt.</p></div>
   <div class="grid two">
     <div class="card"><h2>SIP calculator</h2>
@@ -1199,8 +1305,8 @@ pages.cards = () => {
       <div class="toolbar"><button class="btn small" data-action="card-paid" data-id="${c.id}">Paid in full</button><button class="btn small" data-action="edit-card" data-id="${c.id}">Edit</button><button class="btn small danger" data-action="del-card" data-id="${c.id}">✕</button></div></div>
       <div class="small">Outstanding <b>${money(c.outstanding)}</b> of ${money(c.limit)}</div>${meter(u, `${pct(u * 100, 0)} utilised`, u > 0.5 ? 'bad' : u > 0.3 ? 'warn' : '')}
       <ul class="list small">
-        <li><div class="grow">Statement on day ${esc(c.statementDay)} · due ${esc(c.dueDays)} days later${next ? ` · next due <b>${fmtDate(F.isoDate(next))}</b>` : ''}</div></li>
-        <li><div class="grow">Longest free credit: buy on or just after day ${bestDay} (next: ${fmtDate(F.isoDate(best))})</div></li>
+        <li><div class="grow">${+c.statementDay ? `Statement on the ${ordinal(+c.statementDay)}` : 'Statement day not set: tap Edit'}${+c.dueDays ? ` · due ${esc(c.dueDays)} days later` : ''}${next ? ` · next due <b>${fmtDate(F.isoDate(next))}</b>` : ''}</div></li>
+        ${+c.statementDay ? `<li><div class="grow">Longest free credit: buy on or just after the ${ordinal(bestDay)} (next: ${fmtDate(F.isoDate(best))})</div></li>` : ''}
         <li><div class="grow">Rewards: ${esc(c.rewards || '—')}</div></li>
         ${+c.feeWaiverSpend ? `<li><div class="grow">Fee waiver: ${money(c.spendYTD)} of ${money(c.feeWaiverSpend)} spent${meter((+c.spendYTD || 0) / +c.feeWaiverSpend)}</div></li>` : ''}
         ${c.revolving ? '<li><div class="grow"><span class="status critical"><span class="ink">Carrying a balance</span></span> Clear this first — it costs 36–45% a year.</div></li>' : ''}
@@ -1306,11 +1412,11 @@ pages.settings = () => {
     <p class="small muted">${savedPasswords().length ? `${plural(savedPasswords().length, 'password')} remembered on this phone so your statements open without asking. They are not included in backups.` : 'None remembered. When you open a protected statement you can choose to remember the password that works, on this phone only.'}</p>
     ${savedPasswords().length ? '<button class="btn danger" data-action="pw-forget">Forget remembered passwords</button>' : ''}</div>
   <div class="card"><h2>Backup &amp; data</h2><div class="toolbar">
-    <button class="btn" data-action="export-json">Export backup (.json)</button>
-    <label class="btn">Import backup<input type="file" accept="application/json,.json" data-import hidden></label>
+    <button class="btn primary" data-action="export-json">Save a backup</button>
+    <label class="btn">Restore a backup<input type="file" accept="application/json,.json" data-import hidden></label>
     <button class="btn" data-action="load-demo">Load demo data</button>
     <button class="btn danger" data-action="reset">Erase everything</button></div>
-    <p class="small muted">Data lives in this browser's local storage. Export a backup regularly and keep it somewhere safe (it contains your financial details).</p></div>`;
+    <p class="small muted">${state.settings.lastBackup ? `Last backup ${agoWords(state.settings.lastBackup)}. ` : ''}Your data is only on this phone, so save a backup once a month and keep it somewhere else.</p></div>`;
 };
 
 // ---------- entity forms ----------
@@ -1531,17 +1637,48 @@ function recomputePending() {
   p.plan.forEach((r) => { r.selected = r.action !== 'skip'; });
 }
 
+const isBackup = (j) => !!j && (j.wealthOsBackup === 1 || !!(j.profile && Array.isArray(j.holdings)));
+/** Replace everything with a backup, after asking. True when it was restored. */
+async function restoreBackup(json) {
+  let text = JSON.stringify(json);
+  if (json.wealthOsBackup) {
+    for (let again = false; ; again = true) {
+      const v = await openForm('Open your backup', [{ key: 'pw', label: 'Backup password', type: 'password', required: true }], {}, { okLabel: 'Open', extraHtml: again ? '<div class="callout warn small" role="alert">That password is not right.</div>' : '' });
+      if (!v) return false;
+      toast('Opening…');
+      text = await Vault.openBackup(v.pw, json);
+      if (text != null) break;
+    }
+  }
+  const next = Store.importJson(text), has = state.holdings.length + state.txns.length;
+  if (has && !confirm(`Replace what is on this phone (${plural(state.holdings.length, 'holding')}, ${plural(state.txns.length, 'transaction')}) with the backup (${plural(next.holdings.length, 'holding')}, ${plural(next.txns.length, 'transaction')})?`)) return false;
+  state = next;
+  return true;
+}
+async function saveBackup() {
+  const fields = [{ key: 'pw', label: 'Password for the file (8 characters or more)', type: 'password' }, { key: 'again', label: 'Type it again', type: 'password' }];
+  for (let why = ''; ;) {
+    const v = await openForm('Save a backup', fields, {}, { okLabel: 'Save', extraHtml: `${why ? `<div class="callout warn small" role="alert">${why}</div>` : ''}<p class="small muted">You need this password to restore it, and nobody can recover it for you. Leave both empty for a file without a password, which anyone who has it can read.</p>` });
+    if (!v) return;
+    if (v.pw !== v.again) { why = 'The two passwords are different.'; continue; }
+    if (v.pw && v.pw.length < 8) { why = 'Use at least 8 characters.'; continue; }
+    if (v.pw && Vault.weakPin(v.pw)) { why = Vault.weakPin(v.pw); continue; }
+    toast('Preparing…');
+    const text = persisted(), blob = v.pw ? new Blob([await Vault.sealBackup(v.pw, text)], { type: 'application/json' }) : Store.exportJson(JSON.parse(text));
+    Store.download(blob, `wealth-os-backup-${todayIso()}.json`);
+    state.settings.lastBackup = todayIso();
+    persist(); render(); toast('Saved to Downloads. Keep a copy somewhere other than this phone.');
+    return;
+  }
+}
+
 async function readFile(file) {
   const name = file.name.toLowerCase();
   if (name.endsWith('.pdf') || file.type === 'application/pdf') return handlePdf(file);
   if (/^(image|video|audio)\//.test(file.type) || !/\.(json|csv|tsv|txt|xlsx?)$/.test(name)) throw new Error('only PDF, Excel and CSV files can be read, not photos or screenshots');
   if (name.endsWith('.json')) {
     const json = JSON.parse(await file.text());
-    if (json.profile && json.holdings) {
-      if (!confirm('This is a Wealth OS backup. Restore it and replace everything in this browser?')) return;
-      state = Store.importJson(JSON.stringify(json)); batch.saved.push('Backup restored');
-      return;
-    }
+    if (isBackup(json)) { if (await restoreBackup(json)) batch.saved.push('Backup restored'); else throw new Error('the backup was not restored'); return; }
     const parsed = I.parseCasparser(json);
     return openHoldings({ fileName: file.name, kind: 'holdings', parsed, source: parsed.source });
   }
@@ -1857,7 +1994,17 @@ const actions = {
   'toggle-nav': () => $('#nav').classList.toggle('open'),
   'load-demo': () => { if (state.holdings.length && !confirm('Replace your current data with demo data?')) return; state = Store.demoState(); persist(); render(); toast('Demo data loaded. Erase it from Settings when you are ready.'); },
   reset: () => { if (!confirm('Erase all Wealth OS data in this browser? Export a backup first if you need it.')) return; state = Store.emptyState(); Vault.erase(); R.publish(state, false).catch(() => {}); render(); toast('Everything is erased.'); },
-  'export-json': () => Store.download(Store.exportJson(state), `wealth-os-backup-${todayIso()}.json`),
+  'export-json': () => saveBackup(),
+  'export-csv': () => {
+    const from = state._fy || An.fyStart(todayIso()), y = +from.slice(0, 4), list = state.txns.filter((t) => t.date >= from && t.date <= `${y + 1}-03-31`).sort((a, b) => (a.date < b.date ? -1 : 1));
+    if (!list.length) return toast('No transactions in this year.');
+    Store.download(new Blob([An.toCsv(list, acctName)], { type: 'text/csv' }), `transactions-${An.fyLabel(from)}.csv`);
+    toast('Saved to Downloads. The file is not locked.');
+  },
+  'print-page': () => { render(); window.print(); },
+  tour: () => tourGo(0),
+  help: (el) => { state._guide = el.dataset.id; if (location.hash === '#guide') render(); else location.hash = '#guide'; },
+  'guide-off': () => { state.settings.guideSeen = true; persist(); render(); },
   'export-ics': () => {
     if (!R.plan(state).length) return toast('Nothing to remind you about yet. Add a SIP, card or reminder first.');
     Store.download(new Blob([R.buildIcs(state, today(), !!state.settings.calNames)], { type: 'text/calendar' }), 'wealth-os-reminders.ics');
@@ -2076,6 +2223,7 @@ document.addEventListener('drop', (e) => {
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'mf-q') mfSearch(); });
 
 document.addEventListener('submit', (e) => { if (e.target.id === 'spend-form') { e.preventDefault(); saveSpend(e.target); } });
+document.addEventListener('input', (e) => { if (e.target.matches('[data-guideq]')) filterGuide(e.target.value); });
 document.addEventListener('input', (e) => { if (e.target.matches('[data-txnq]')) { state._q = e.target.value; $('#txn-list').innerHTML = txnListHtml(shownMonth()); } });
 
 // inputs that update live (calculators, settings)
@@ -2084,13 +2232,22 @@ document.addEventListener('change', (e) => {
   if (t.dataset.profile) { const k = t.dataset.profile; state.profile[k] = t.type === 'number' ? +t.value : t.value; persist(); render(); }
   else if (t.dataset.alloc) { state.profile.targetAllocation[t.dataset.alloc] = +t.value; persist(); render(); }
   else if (t.dataset.rules !== undefined && t.matches('[data-rules]')) { state.profile.tradingRules = t.value.split('\n').map((x) => x.trim()).filter(Boolean); persist(); }
+  else if (t.matches('[data-fy]')) { state._fy = t.value; render(); }
+  else if (t.dataset.nominee) { const h = state.holdings.find((x) => x.id === t.dataset.nominee); if (h) { h.nominee = t.value.trim(); persist(); } }
+  else if (t.dataset.family) { (state.family ||= {})[t.dataset.family] = t.value.trim(); persist(); }
+  else if (t.matches('[data-famvalues]')) { state._famValues = t.checked; render(); }
   else if (t.matches('[data-calnames]')) { state.settings.calNames = t.checked; persist(); }
   else if (t.matches('[data-sortcat]') && t.value) { const n = M.setCategory(state, t.dataset.sortcat, t.value, true); persist(); render(); toast(`${plural(n, 'payment')} sorted. New ones will follow.`); }
   else if (t.dataset.setting) { state.settings[t.dataset.setting] = +t.value; persist(); }
   else if (t.matches('[data-import]')) {
     const file = t.files[0];
     if (!file) return;
-    file.text().then((txt) => { try { state = Store.importJson(txt); persist(); render(); toast('Backup restored.'); } catch (err) { alert(err.message); } });
+    t.value = '';
+    file.text().then(async (txt) => {
+      let json; try { json = JSON.parse(txt); } catch { /* not JSON */ }
+      if (!isBackup(json)) throw new Error('That is not a Wealth OS backup. Pick the file you saved from this app.');
+      if (await restoreBackup(json)) { persist(); render(); toast('Backup restored.'); }
+    }).catch((err) => alert(err.message));
   }
   else if (t.matches('[data-layoutfile]')) { const fs = [...t.files]; t.value = ''; if (fs.length) showLayout(fs); }
   else if (t.matches('[data-importfile]')) { const fs = [...t.files]; t.value = ''; if (fs.length) intake(fs); }
@@ -2122,6 +2279,9 @@ function render() {
   const active = document.activeElement;
   const sel = active && active.matches?.('input[data-calc],input[data-pos],input[data-newmoney]') ? `[data-${Object.keys(active.dataset)[0]}${active.dataset.calc ? `="${active.dataset.calc}"` : active.dataset.pos ? `="${active.dataset.pos}"` : ''}]` : null;
   main.innerHTML = pages[tab]();
+  if (tab !== tourAt()) tourEnd();
+  if (G.SECTIONS.some((s) => s.id === tab)) $('h1', main)?.insertAdjacentHTML('beforeend', ` <button class="help" data-action="help" data-id="${tab}" aria-label="How this screen works">?</button>`);
+  if (tab === 'guide' && state._guide) { const el = document.getElementById(`g-${state._guide}`); state._guide = ''; if (el) { el.open = true; setTimeout(() => el.scrollIntoView({ block: 'start' }), 0); } }
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
   const inBar = ['dashboard', 'holdings', 'monthly', 'add'].includes(tab) ? tab : 'more';
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === inBar));
@@ -2133,6 +2293,7 @@ Vault.whenFails((e) => alert(`Your last change was not saved: ${e.message}`));
 autoLock(() => +state.settings.lockAfter || 5);
 render();
 wakeForReminders();
+if (state.holdings.length || state.txns.length) navigator.storage?.persist?.().then((ok) => { storageKept = ok; }).catch(() => {});
 openShared().catch((e) => console.warn('Shared files could not be opened', e));
 notifyIfDue();
 // fund prices refresh by themselves once a day when the app is opened online

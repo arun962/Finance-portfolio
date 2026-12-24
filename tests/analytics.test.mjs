@@ -83,3 +83,20 @@ test('calendar: right days, folded lines, and no names or amounts unless asked',
   assert.equal(days['2026-12-28'], 'Card bill due 31 Dec'); assert.equal(days['2027-02-28'], 'Card bill due today'); assert.equal(days['2027-01-04'], 'SIP due 5 Jan'); assert.equal(days['2027-06-29'], 'Insurance premium due 30 Jun');
   assert.equal(R.signature(s, now), R.signature(s, new Date(2027, 0, 20))); s.sips[0].day = 6; assert.notEqual(R.signature(s, now), R.signature({ ...s, sips: [] }, now));
 });
+test('year view: April to March totals, tax-time figures, and months without data', () => {
+  const s = base(); s.holdings.push({ id: 'e', name: 'EPF', type: 'epf', value: 1, txns: [], ledger: [{ date: '2026-04-15', type: 'in', amount: 5000 }, { date: '2026-03-31', type: 'interest', amount: 900 }] });
+  s.txns = [T('2026-03-31', 'SWIGGY', -999), T('2026-04-01', 'SALARY', 50000), T('2026-05-02', 'LIC PREMIUM', -2000), T('2026-06-30', 'INTEREST CREDIT', 120), T('2026-06-30', 'GROWW', -3000)];
+  const v = An.yearView(s, '2026-04-01', '2026-07-10');
+  assert.deepEqual([v.moneyIn, v.spending, v.invested, v.premiums, v.epfIn, v.epfInterest], [50120, 2000, 3000, 2000, 5000, 0]);
+  assert.deepEqual(v.empty, ['2026-07']); assert.equal(v.interest[0].amount, 120); assert.deepEqual(An.years(s, '2026-07-10'), ['2026-04-01', '2025-04-01']);
+  assert.equal(An.yearView(s, '2025-04-01', '2026-07-10').epfInterest, 900);
+});
+test('transactions file: quotes, commas, and no live formulas', () => {
+  const lines = An.toCsv([T('2026-12-01', '=HYPERLINK("x")', -5, 'Other'), T('2026-12-02', 'A, B', 7, 'Income')], () => 'Bank').split('\r\n');
+  assert.equal(lines[1], `2026-12-01,"'=HYPERLINK(""x"")",Other,Bank,,5`); assert.equal(lines[2], '2026-12-02,"A, B",Income,Bank,7,');
+});
+test('a backup is asked for monthly, and can be put off', () => {
+  const s = base(), now = new Date(2026, 11, 24); s.txns = [T('2026-12-01', 'A', -1), T('2026-12-02', 'B', -2)];
+  const has = () => todoList(s, now, 99).some((t) => t.id === 'backup'); assert.ok(has());
+  s.audit = { ok: { 'gap:backup:2026-12': 1 } }; assert.ok(!has()); s.audit = null; s.settings.lastBackup = '2026-12-01'; assert.ok(!has()); s.settings.lastBackup = '2026-11-01'; assert.ok(has());
+});

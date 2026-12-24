@@ -14,6 +14,30 @@ const daysApart = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
 
 /** '2026-12-24' -> '2026-04-01', the first day of that Indian financial year. */
 export const fyStart = (iso) => { const y = +iso.slice(0, 4), m = +iso.slice(5, 7); return `${m >= 4 ? y : y - 1}-04-01`; };
+/** One financial year: totals, months, and the figures people look for at tax time. */
+export function yearView(state, from, today) {
+  const y = +from.slice(0, 4), to = `${y + 1}-03-31`, inYear = (d) => d >= from && d <= to;
+  const months = Array.from({ length: 12 }, (_, i) => `${i < 9 ? y : y + 1}-${String(((i + 3) % 12) + 1).padStart(2, '0')}`).filter((m) => m <= today.slice(0, 7));
+  const views = months.map((m) => monthView(state, m)), sum = (k) => r2(views.reduce((a, v) => a + v[k], 0)), cats = {};
+  for (const v of views) for (const [c, x] of v.spendCats) cats[c] = (cats[c] || 0) + x;
+  const interest = state.holdings.filter((h) => h.type === 'cash').map((h) => ({ name: h.name, amount: r2(state.txns.filter((t) => t.acct === `h:${h.id}` && t.cat === 'Interest' && t.amount > 0 && inYear(t.date)).reduce((a, t) => a + t.amount, 0)) })).filter((x) => x.amount);
+  const epf = (type) => r2(state.holdings.filter((h) => h.type === 'epf').flatMap((h) => h.ledger || []).filter((r) => r.type === type && inYear(r.date)).reduce((a, r) => a + r.amount, 0));
+  return { label: fyLabel(from), months, moneyIn: sum('moneyIn'), spending: sum('spending'), invested: sum('invested'), cats: Object.entries(cats).sort((a, b) => b[1] - a[1]),
+    empty: months.filter((m, i) => !views[i].moneyIn && !views[i].spending && !views[i].invested), interest, epfIn: epf('in'), epfInterest: epf('interest'), premiums: r2(cats.Insurance || 0),
+    byMonth: months.map((m, i) => ({ month: m, moneyIn: views[i].moneyIn, spending: views[i].spending, invested: views[i].invested })) };
+}
+/** Financial years with anything in them, newest first; always includes the current one. */
+export function years(state, today) {
+  const s = new Set([fyStart(today)]);
+  for (const t of state.txns) if (t.date) s.add(fyStart(t.date));
+  for (const m of Object.keys(state.ledger?.months || {})) s.add(fyStart(`${m}-01`));
+  return [...s].filter((x) => x <= today).sort().reverse();
+}
+/** Transactions as a spreadsheet file. Text that a spreadsheet would run as a formula is made harmless. */
+export function toCsv(list, nameOf) {
+  const cell = (v) => { let s = String(v ?? ''); if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  return `\ufeff${[['Date', 'Description', 'Category', 'Account', 'In', 'Out'], ...list.map((t) => [t.date, t.desc, t.cat, nameOf(t.acct), t.amount > 0 ? t.amount : '', t.amount < 0 ? -t.amount : ''])].map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`;
+}
 export const fyLabel = (iso) => { const y = +fyStart(iso).slice(0, 4); return `${y}-${String(y + 1).slice(2)}`; };
 
 // ---------- spending by account ----------

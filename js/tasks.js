@@ -159,6 +159,12 @@ export function todoList(state, today = new Date(), limit = 6) {
     out.push({ id: 'profile', level: 'info', title: 'Add your monthly income & expenses', detail: 'Unlocks emergency-fund, savings-rate and insurance checks. 30 seconds.', action: 'profile', label: 'Add' });
   }
 
+  // everything lives on this phone only, so a lost phone without a backup means starting again
+  const nowIso = isoDate(today), backed = state.settings?.lastBackup, since = backed ? ageDays(backed, today) : 999;
+  if (state.holdings.length + (state.txns?.length || 0) >= 3 && since > 35 && !state.audit?.ok?.[`gap:backup:${nowIso.slice(0, 7)}`]) {
+    out.push({ id: 'backup', level: 'warning', title: backed ? 'Save a new backup' : 'Save your first backup', detail: backed ? `The last one is ${since} days old.` : 'Your data is only on this phone. Without a backup, losing the phone means losing it.', action: 'backup', month: nowIso.slice(0, 7), label: 'Save' });
+  }
+
   for (const i of insights(state, today)) {
     if (i.level !== 'critical' && i.level !== 'serious') continue;
     if (/income|expenses|recorded$/i.test(i.title)) continue; // missing details are not urgent: they stay under suggestions

@@ -88,6 +88,18 @@ export function writeState(json) { guard(); if (key) { mem.state = json; touch()
 export function readPasswords() { try { const a = key ? mem.pw : JSON.parse(localStorage.getItem(PW) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } }
 export function writePasswords(list) { guard(); if (key) { mem.pw = list; touch(); } else if (list.length) localStorage.setItem(PW, JSON.stringify(list)); else localStorage.removeItem(PW); }
 
+// ---------- backup files locked with a password of their own ----------
+export async function sealBackup(password, stateJson) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return seal(await derive(password, salt, ITERATIONS), { wealthOsBackup: 1, iter: ITERATIONS, salt: b64(salt) }, stateJson);
+}
+/** The backup's text, or null when the password is wrong. */
+export async function openBackup(password, file) {
+  if (!(file.iter >= 1000 && file.iter <= 5e6) || !file.salt || !file.iv || !file.body) throw new Error('This backup file is damaged.');
+  const k = await derive(password, unb64(file.salt), file.iter);
+  try { return await open(k, file); } catch { return null; }
+}
+
 /** Why a new PIN is not good enough, or ''. */
 export function weakPin(pin) {
   if (pin.length < 6) return 'Use at least 6 digits.';
