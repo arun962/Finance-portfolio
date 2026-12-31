@@ -225,7 +225,7 @@ export const CATEGORIES = [
   ['Interest', /\binterest\b|\bint\.?\s*[-:]?\s*(cr|credit(ed)?|pd|paid|earned)\b|\bsb\s*int\b|\bsbint\b/i],
   ['Income', /salary|sal\s*cr|neft.*(pvt|ltd|limited|technolog)|dividend/i],
   ['Entertainment', /netflix|hotstar|prime\s*video|spotify|youtube|bookmyshow|\bpvr\b|\binox\b|sony\s*liv|zee5/i],
-  ['Investments', /groww|next\s*billion|sbi\s*mf|sbimf|cams\s*pay|stock\s*brok|securities\s+(ltd|limited|pvt)|indmoney|zerodha|upstox|kuvera|\bcoin\b|mutual\s*fund|\bmf\b|\bsip\b|\bnps\b|\bpran\b|\bppf\b|\brd\s|recurring\s*dep|bse\s*star|\bnsdl\b|\bcdsl\b|indian\s*clearing|\biccl\b/i],
+  ['Investments', /fixed\s*dep|\bfd\s*(a\/?c|open|book|\d)|e-?tdr|e-?stdr|\bstdr\b|sovereign\s*gold|\bsgb\b|digi\s*gold|sukanya|groww|next\s*billion|sbi\s*mf|sbimf|cams\s*pay|stock\s*brok|securities\s+(ltd|limited|pvt)|indmoney|zerodha|upstox|kuvera|\bcoin\b|mutual\s*fund|\bmf\b|\bsip\b|\bnps\b|\bpran\b|\bppf\b|\brd\s|recurring\s*dep|bse\s*star|\bnsdl\b|\bcdsl\b|indian\s*clearing|\biccl\b/i],
   ['Card payments', /sbi\s*card|cardspay|credit\s*card|\bcred\b|card\s*payment|bbps.*card|payment\s*received|thank\s*you/i],
   ['EMI & loans', /\bemi\b|loan|bajaj\s*fin|home\s*fin/i],
   ['Insurance', /\blic\b|sbi\s*life|insurance|premium|policy/i],

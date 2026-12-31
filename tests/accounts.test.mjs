@@ -65,3 +65,11 @@ test('card bills count as spending only while the card has no statement of its o
   s.txns.push({ id: '2', date: '2026-04-20', desc: 'AMAZON', amount: -2500, acct: 'c:c', cat: 'Shopping', src: 'stmt' });
   assert.equal(monthView(s, '2026-05').spending, 0); assert.equal(monthView(s, '2026-04').spending, 2500);
 });
+test('investments are split by kind from the bank statement, and a correction sticks', () => {
+  const s = emptyState(); s.holdings = [{ id: 'k', name: 'Bank', type: 'cash', value: 1, txns: [] }]; const T = (d, desc, amount) => ({ date: `2026-05-${d}`, desc, amount });
+  G.addOrders(s, [O('2026-05-06', 100, 20), O('2026-05-07', 1, 3000, { kind: 'stock', name: 'Beta' })], id);
+  M.addStatementTxns(s, 'h:k', [T('04', 'UPI/DR/GROWW', -2000), T('05', 'UPI/DR/GROWW', -3000), T('08', 'UPI/DR/GROWW', -700), T('09', 'TO TRANSFER-RD INSTALMENT', -500), T('10', 'NPS PRAN CONTRIBUTION', -400), T('11', 'SBI MF SIP', -300), T('12', 'FIXED DEPOSIT OPENED', -9000), T('13', 'UPI/SWIGGY', -100)], id);
+  assert.deepEqual(Object.fromEntries(M.investSplit(s, ['2026-05']).map((x) => [x.kind, x.put])), { 'Fixed deposit': 9000, Shares: 3000, 'Mutual funds': 2300, 'Groww or broker': 700, 'Recurring deposit': 500, NPS: 400 });
+  assert.equal(M.investSplit(s, ['2026-05']).reduce((a, x) => a + x.put, 0), monthView(s, '2026-05').invested);
+  M.setInvestKind(s, s.txns.find((t) => /MF/.test(t.desc)), 'Gold'); assert.equal(M.investSplit(s, ['2026-05']).find((x) => x.kind === 'Gold').put, 300);
+});

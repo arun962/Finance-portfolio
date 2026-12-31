@@ -19,6 +19,7 @@ export const SECTIONS = [
     '<b>What were these for?</b> lists payments without a category. Choose once and every payment to that person follows.',
     'Tap any transaction to change its category. Tap a category to see only its payments.',
     '<b>Set limits</b> gives a category a monthly limit and shows when you pass it.',
+    '<b>Where you invested</b> splits what left your bank by kind: mutual funds, shares, NPS, RD, FD. Tap a payment to correct its kind.',
     '<b>Analytics</b> shows every month side by side: spent, invested, left over, and how each is changing.',
     '<b>When will I reach it?</b> on that page takes any amount and gives the month, at the pace you invest now.'],
     notes: ['Card bill payments, transfers between your own accounts and investments are not counted as spending.', 'A refund lowers the spending it belongs to.'] },

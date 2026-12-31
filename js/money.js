@@ -150,8 +150,8 @@ export const monthFlows = (state, m) => flowsFrom((state.txns || []).filter((t) 
 
 /** Once per phone: re-sort transactions saved under rules that have since been corrected. Your own choices stay. */
 export function refreshCategories(state) {
-  if (state.settings.catRulesV === 3) return 0;
-  state.settings.catRulesV = 3;
+  if (state.settings.catRulesV === 4) return 0;
+  state.settings.catRulesV = 4;
   let n = 0;
   for (const t of state.txns) {
     if (t.src === 'hand' || t.sorted || state.catRules?.[(t.amount > 0 ? '+' : '') + ruleKey(t.desc)]) continue;
@@ -222,4 +222,27 @@ export function parsePasted(text, todayIso) {
   const one = lines.filter(Boolean).map((l) => parseSms(l, todayIso)).filter(Boolean);
   const blocks = String(text).split(/\n\s*\n/).map((l) => parseSms(l, todayIso)).filter(Boolean);
   return { kind: 'sms', items: one.length > blocks.length ? one : blocks };
+}
+
+// ---------- what kind of investment a bank payment was ----------
+export const INVEST_KINDS = ['Mutual funds', 'Shares', 'Groww or broker', 'NPS', 'PPF and small savings', 'Recurring deposit', 'Fixed deposit', 'Gold', 'Other investments'];
+const KIND_WORDS = [['NPS', /\bnps\b|\bpran\b|national\s*pension/i], ['PPF and small savings', /\bppf\b|sukanya|\bssy\b|\bnsc\b/i], ['Recurring deposit', /\brd\b|recurring/i],
+  ['Fixed deposit', /fixed\s*dep|\bfd\b|e-?tdr|e-?stdr|\bstdr\b/i], ['Gold', /gold|\bsgb\b/i], ['Mutual funds', /mutual|\bmf\b|sbimf|\bsip\b|cams|kuvera|\bcoin\b|bse\s*star/i],
+  ['Groww or broker', /groww|next\s*billion|zerodha|upstox|indmoney|stock|securities|\biccl\b|\bnsdl\b|\bcdsl\b|indian\s*clearing/i]];
+export const setInvestKind = (state, t, kind) => { (state.settings.investKinds ||= {})[ruleKey(t.desc)] = kind; };
+export const investKind = (state, t) => state.settings.investKinds?.[ruleKey(t.desc)] || KIND_WORDS.find(([, re]) => re.test(t.desc))?.[0] || 'Other investments';
+/** Money sent from your banks into investments, by kind, for the months given. An order of the same amount tells a broker payment apart. */
+export function investSplit(state, months) {
+  const want = new Set(months), out = {}, buys = (state.orders || []).filter((o) => o.side === 'buy').map((o) => ({ date: o.date, amount: o.units * o.price, kind: o.kind }));
+  for (const t of state.txns) {
+    if (t.cat !== 'Investments' || t.acct.startsWith('c:') || !want.has(t.date.slice(0, 7))) continue;
+    let k = investKind(state, t);
+    if (t.amount < 0 && ['Groww or broker', 'Other investments'].includes(k) && !state.settings.investKinds?.[ruleKey(t.desc)]) {
+      const i = buys.findIndex((o) => Math.abs(-t.amount - o.amount) <= Math.max(1, o.amount * 0.0002) && Math.abs(new Date(o.date) - new Date(t.date)) <= 5 * 86400000);
+      if (i >= 0) { k = buys[i].kind === 'mutual_fund' ? 'Mutual funds' : 'Shares'; buys.splice(i, 1); }
+    }
+    const x = (out[k] ||= { kind: k, put: 0, back: 0, count: 0 });
+    if (t.amount < 0) { x.put -= t.amount; x.count++; } else x.back += t.amount;
+  }
+  return Object.values(out).sort((a, b) => b.put - a.put || b.back - a.back);
 }

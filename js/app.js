@@ -981,6 +981,14 @@ function reachCard() {
       <label class="check"><input type="checkbox" data-reach="bank" ${bankOn ? 'checked' : ''}> Count money in the bank too</label></details>
     ${marks.length ? `<h3>Next milestones</h3><ul class="list">${marks.map((x) => `<li><div class="grow">${short(x)}</div><b>${whenText(An.monthsTo(x, plan))}</b></li>`).join('')}</ul>` : ''}</div>`;
 }
+const KIND_ICON = { 'Mutual funds': 'chart-pie', Shares: 'chart-candlestick', 'Groww or broker': 'trending-up', NPS: 'landmark', 'PPF and small savings': 'piggy-bank', 'Recurring deposit': 'repeat', 'Fixed deposit': 'lock', Gold: 'coins' };
+/** Investments by kind, from the bank statements. */
+function investCard(months) {
+  const list = M.investSplit(state, months), all = list.reduce((a, x) => a + x.put, 0);
+  if (!list.length) return '';
+  const prem = state.txns.filter((t) => t.cat === 'Insurance' && t.amount < 0 && months.includes(t.date.slice(0, 7))).reduce((a, t) => a - t.amount, 0);
+  return `<div class="card"><h2>Where you invested</h2><ul class="bars">${list.map((x) => `<li class="catbar">${chip(KIND_ICON[x.kind] || 'trending-up')}<div class="grow"><span class="bar-head"><span>${esc(x.kind)} <small class="muted">${all && x.put ? pct((x.put / all) * 100, 0) : ''}</small></span><b>${money(x.put)}</b></span>${meter(all ? x.put / Math.max(1, list[0].put) : 0)}${x.back ? `<small class="muted">${money(x.back)} came back to your bank</small>` : ''}</div></li>`).join('')}</ul><p class="small muted">Read from your bank payments.${prem ? ` Insurance premiums (${money(prem)}) are counted under spending.` : ''} If a kind is wrong, tap that payment under Month to change it.</p></div>`;
+}
 function trendsPage() {
   const now = todayIso(), span = state._span || 'fy', from = span === 'fy' ? An.fyStart(now) : span === 'all' ? '2000-01-01' : `${An.monthAfter(now, -5)}-01`;
   const rows = An.monthOnMonth(state, from, now), reg = An.regular(state, now), sm = (m) => L.monthLabel(m).split(' ')[0];
@@ -1001,6 +1009,7 @@ function trendsPage() {
   <div class="card"><h2>Month by month</h2><div class="scroll-x"><table class="year mom"><thead><tr><th>Month</th><th class="r">In</th><th class="r">Spent</th><th class="r">Invested</th><th class="r">Left</th></tr></thead><tbody>${rows.map((r, i) => `<tr><th><button class="linkbtn" data-action="open-month" data-month="${r.m}">${L.monthLabel(r.m)}</button>${r.running ? '<small class="muted"> so far</small>' : ''}</th><td class="r">${short(r.in)}</td><td class="r">${short(r.spent)}<br>${change(i, 'spent')}</td><td class="r">${r.invested ? short(r.invested) : '–'}<br>${change(i, 'invested')}</td><td class="r ${signCls(r.left)}">${short(r.left)}</td></tr>`).join('')}</tbody></table></div><p class="small muted">▲▼ compares with the month before. Tap a month to open it.</p></div>
   ${P.spent.perMonth != null ? `<div class="card"><h2>How it is scaling</h2><ul class="list">${scale('in', 'Money in')}${scale('spent', 'Spending')}${scale('invested', 'Investing')}</ul><p class="small muted">The usual rise or fall from one full month to the next.</p></div>` : ''}
   ${reachCard()}
+  ${investCard(months)}
   ${tot[L.CARD_BILL] ? `<div class="callout small"><b>Credit card bills are counted as one lump.</b> Add the card's bill PDFs to see what the ${money(tot[L.CARD_BILL])} was spent on. Nothing is counted twice.</div>` : ''}
   ${cats.length ? `<div class="card"><h2>Where most of it went</h2><ul class="bars">${cats.slice(0, 8).map(([k, x]) => `<li class="catbar">${chip(CAT_ICON[k] || 'circle-ellipsis')}<div class="grow"><span class="bar-head"><span>${esc(k)} <small class="muted">${pct((x / all) * 100, 0)}</small></span><b>${money(x)}</b></span>${meter(x / cats[0][1])}</div></li>`).join('')}</ul></div>` : ''}
   ${who.length ? `<div class="card"><h2>Who you paid most</h2><ul class="bars">${who.map((p) => `<li><span class="bar-head"><span>${esc(p.name)} <small class="muted">${plural(p.count, 'payment')}</small></span><b>${money(p.total)}</b></span>${meter(p.total / who[0].total)}</li>`).join('')}</ul></div>` : ''}
@@ -1046,6 +1055,7 @@ pages.monthly = () => {
   ${cats.length ? `<div class="card"><div class="row-between"><h2>Where it went</h2><button class="btn small" data-action="set-limits">${limits.length ? 'Edit limits' : 'Set limits'}</button></div>
     ${limits.length ? `<div class="small ${limSpent > limTotal ? 'neg' : 'muted'}">${limSpent > limTotal ? `${money(limSpent - limTotal)} over` : `${money(limTotal - limSpent)} left of`} your ${money(limTotal)} limits</div>` : ''}
     <ul class="bars">${cats.map(([k, x]) => { const lim = +state.budgets[k] || 0; const f = lim ? x / lim : x / max; return `<li><button class="barbtn" data-action="cat-filter" data-cat="${esc(k)}" aria-pressed="${state._cat === k}"><span class="bar-head"><span>${esc(k)}</span><b>${money(x)}${lim ? `<small class="muted"> of ${money(lim)}</small>` : ''}</b></span>${meter(f, '', lim && f > 1 ? 'bad' : lim && f > 0.8 ? 'warn' : '')}${lim && f > 1 ? `<small class="neg">Over by ${money(x - lim)}</small>` : ''}</button></li>`; }).join('')}</ul></div>` : ''}
+  ${investCard([m])}
   ${v.bills.length ? `<div class="card"><h2>Card bills</h2><ul class="list">${v.bills.map((b) => `<li><div class="grow"><b>${esc(b.name)}</b><div class="muted small">${b.dueDate ? `pay by ${fmtDate(b.dueDate)}` : ''}${b.minDue ? ` · minimum ${money(b.minDue)}` : ''}</div></div><b>${money(b.bill)}</b></li>`).join('')}</ul></div>` : ''}
   <div class="card" id="txns"><div class="row-between"><h2>Transactions${txns.length ? ` <span class="muted small">${txns.length}</span>` : ''}</h2>${state._cat ? `<button class="btn small" data-action="cat-filter" data-cat="${esc(state._cat)}">${esc(state._cat)} ✕</button>` : ''}</div>
     ${txns.length ? `<input type="search" data-txnq placeholder="Search payee, amount, account" aria-label="Search transactions" value="${esc(state._q || '')}"><p class="muted small">Tap one to change its category.</p>` : ''}
@@ -1117,13 +1127,15 @@ async function editTxn(id) {
     { key: 'cat', label: 'Category', type: 'select', options: Object.fromEntries(cats.map((c) => [c, M.MOVE_CATS.includes(c) ? `${c} (not counted as spending)` : c])) },
     { key: 'all', label: `Use this for every ${M.payee(t.desc)} payment, now and later${same > 1 ? ` (${same} so far)` : ''}`, type: 'checkbox', default: true },
     ...(typed ? [{ key: 'amount', label: 'Amount', type: 'number', required: true }, { key: 'date', label: 'Date', type: 'date', required: true }] : []),
+    ...(t.cat === 'Investments' ? [{ key: 'kind', label: 'Kind of investment', type: 'select', options: Object.fromEntries(M.INVEST_KINDS.map((k) => [k, k])) }] : []),
     { key: 'note', label: 'Note', wide: true }],
-  { cat: t.cat, amount: Math.abs(t.amount), date: t.date, note: t.note || '' }, { extraHtml: `<p class="muted small">${fmtDate(t.date)} · ${esc(acctName(t.acct))} · from ${srcWord[t.src] || t.src}<br>${esc(t.desc)}</p><button type="button" data-action="modal-delete" class="btn danger">Delete</button>` });
+  { kind: M.investKind(state, t), cat: t.cat, amount: Math.abs(t.amount), date: t.date, note: t.note || '' }, { extraHtml: `<p class="muted small">${fmtDate(t.date)} · ${esc(acctName(t.acct))} · from ${srcWord[t.src] || t.src}<br>${esc(t.desc)}</p><button type="button" data-action="modal-delete" class="btn danger">Delete</button>` });
   if (!v) {
     if ($('#modal').returnValue !== 'delete') return;
     state.txns = state.txns.filter((x) => x !== t); persist(); render(); return toast('Deleted.');
   }
   t.note = v.note;
+  if (v.kind && v.kind !== M.investKind(state, t)) M.setInvestKind(state, t, v.kind);
   if (typed) { t.amount = Math.sign(t.amount) * Math.abs(+v.amount || t.amount); t.date = v.date || t.date; }
   const n = v.cat !== t.cat || v.all ? M.setCategory(state, id, v.cat, v.all) : 0;
   persist(); render(); toast(n > 1 ? `${n} transactions set to ${v.cat}.` : 'Saved.');
