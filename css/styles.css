@@ -418,3 +418,8 @@ li > select[data-sortcat] { width: auto; max-width: 46%; }
 .linkbtn { background: none; border: 0; padding: 6px 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; }
 .mom td { vertical-align: top; } .mom td small { white-space: nowrap; }
 .reach { margin: 12px 0 4px; } .reach b { font-size: 1.2rem; }
+
+.sums { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin: 6px 0 14px; } .sums > div { display: flex; flex-direction: column; } .sums b { font-size: 1.3rem; font-variant-numeric: tabular-nums; } .sums small { color: var(--text-secondary); }
+@media (min-width: 640px) { .sums { grid-template-columns: repeat(4, 1fr); } }
+.looking { display: flex; align-items: center; gap: 12px; }
+#repair h2:not(:first-child), #since h3 { margin-top: 20px; }

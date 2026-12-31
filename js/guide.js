@@ -62,8 +62,9 @@ export const SECTIONS = [
     notes: ['Never write passwords or PINs on it.'] },
   { id: 'privacy', icon: 'shield-check', title: 'PIN and backup', lead: 'Keep others out, and don\'t lose your data.', steps: [
     '<b>Set a PIN</b> to encrypt everything on this phone.',
-    '<b>Save a backup</b> once a month. Give it a password, then keep the file in Drive or on another device.',
-    'New phone? Open the app there, go to <b>Settings and backup</b>, tap <b>Restore a backup</b> and pick the file.'],
+    '<b>Set up Drive backup</b> once: choose a password, then <b>Send to Drive</b> takes one tap. Home reminds you after new statements.',
+    'New phone? Open this page there, tap <b>I have a backup</b>, pick the file from Drive and type its password.',
+    'Laptop? Open this page there, tap <b>I have a backup</b> and choose <b>Just look</b>. Nothing stays on the laptop.'],
     notes: ['Your data is only on this phone. If you lose the phone without a backup, it is gone.', 'If you forget the PIN or the backup password, nobody can recover it.'] },
 ];
 

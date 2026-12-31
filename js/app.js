@@ -17,10 +17,21 @@ import { icon } from './icons.js';
 import { parseFolio } from './folio.js';
 import { disguise } from './layout.js';
 import * as Vault from './vault.js';
+import * as Bk from './backup.js';
+import * as Rp from './repair.js';
 import { showLock, autoLock } from './lock.js';
 import { candidatePasswords, PASSWORD_RULES } from './passwords.js';
 import { summary, hasCost, holdingValue, holdingXirr, goalStatus, upcoming, insights } from './insights.js';
 
+const VERSION = '27'; // shown under More; the same number as the cache in sw.js
+if (Vault.exists()) {
+  // fetch a new version while the PIN is being typed, and move onto it before anything is open
+  if ('serviceWorker' in navigator) {
+    const before = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (before && !Vault.isOpen()) location.reload(); });
+  }
+}
 if (Vault.exists()) await showLock(true); // nothing below runs until the PIN is right
 let state = Store.load();
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -60,12 +71,14 @@ const STATUS_LABEL = { critical: 'Act now', serious: 'Important', warning: 'Watc
 
 // Keys starting with _ are transient UI state (calculator inputs, filters) and are never saved.
 function persist() {
+  if (Vault.isLooking()) return;
   if (state._result && !batch) state._result.snap = null; // something else changed since: undoing would lose it
   A.learn(state, todayIso());
   snapshotHistory();
   if (state.holdings.length || state.cards.length || state.liabilities.length) L.snapshotMonth(state, todayIso());
   if (state.settings.notifications) R.publish(state, true).catch(() => {});
   Store.save(Object.fromEntries(Object.entries(state).filter(([k]) => !k.startsWith('_'))));
+  backupSoon();
 }
 function snapshotHistory() {
   if (!state.holdings.length) return;
@@ -259,7 +272,7 @@ function todoButton(t) {
   if (['sip-paid', 'card-paid', 'premium-paid', 'emi-paid', 'rem-done'].includes(t.action)) return `<button class="btn small primary" data-action="${t.action}" data-id="${t.ref}">${t.label}</button>`;
   const dismiss = /^(part|dup|fee|miss|up|high|gap|sip):/.test(t.id) ? `<button class="btn small ghost" data-action="audit-ok" data-id="${esc(t.id)}">${t.action === 'sip-from' ? 'No' : 'It\'s fine'}</button>` : '';
   if (t.action === 'set-pin') return `<span class="pair"><button class="btn small primary" data-action="set-pin">Set a PIN</button><button class="btn small ghost" data-action="audit-ok" data-id="gap:lock">Not now</button></span>`;
-  if (t.action === 'backup') return `<span class="pair"><button class="btn small primary" data-action="export-json">Save</button><button class="btn small ghost" data-action="audit-ok" data-id="gap:backup:${t.month}">Not now</button></span>`;
+  if (t.action === 'backup') return `<span class="pair"><button class="btn small primary" data-action="share-backup">${Bk.isOn() ? 'Send' : 'Set up'}</button><button class="btn small ghost" data-action="audit-ok" data-id="gap:backup:${t.month}">Not now</button></span>`;
   if (t.action === 'gains') return `<span class="pair"><a class="btn small" href="#gains">See</a><button class="btn small ghost" data-action="audit-ok" data-id="${esc(t.id)}">Not now</button></span>`;
   if (t.action === 'see-txns') return `<span class="pair"><button class="btn small" data-action="see-txns" data-q="${esc(t.q || '')}" data-cat="${esc(t.cat || '')}" data-month="${t.month}">See</button>${dismiss}</span>`;
   if (t.action === 'sip-from') return `<span class="pair"><button class="btn small primary" data-action="sip-from" data-id="${esc(t.key)}">Yes</button>${dismiss}</span>`;
@@ -279,6 +292,20 @@ function allocationMini(S) {
   return `<div class="legend" style="margin-top:14px">${Object.keys(ASSET_CLASSES).filter((k) => S.byClass[k] > 0).map((k) => `<span><i style="background:${classColor(k)}"></i>${esc(ASSET_CLASSES[k])} ${pct((S.byClass[k] / total) * 100, 0)}</span>`).join('')}</div>${stackBar(S.byClass, total)}`;
 }
 
+/** The year so far, first thing on Home: months side by side, and where the money went. */
+function sinceApril() {
+  const now = todayIso(); let rows = An.monthOnMonth(state, An.fyStart(now), now), word = `Since April ${An.fyStart(now).slice(0, 4)}`;
+  if (rows.length < 2) { rows = An.monthOnMonth(state, `${An.monthAfter(now, -5)}-01`, now); word = 'Last 6 months'; }
+  if (!rows.length) return '';
+  const sum = (k) => rows.reduce((a, r) => a + r[k], 0), tot = {}, gaps = [...new Set(rows.flatMap((r) => r.missing))];
+  for (const r of rows) for (const [c, x] of r.cats) tot[c] = (tot[c] || 0) + x;
+  const cats = Object.entries(tot).sort((a, b) => b[1] - a[1]).slice(0, 5), all = sum('spent'), left = sum('left');
+  return `<section class="card" id="since"><div class="row-between"><h2>${word}</h2><a class="more-link" href="#monthly" data-action="trends">Analytics</a></div>
+    <div class="sums"><div><small>Came in</small><b>${short(sum('in'))}</b></div><div><small>Spent</small><b>${short(all)}</b></div><div><small>Invested</small><b>${short(sum('invested'))}</b></div><div><small>Left over</small><b class="${signCls(left)}">${short(left)}</b></div></div>
+    ${rows.length > 1 ? `<h3>Spent each month</h3>${monthBars(rows.slice(-12), 'spent', '--series-2', 'Spent')}${sum('invested') ? `<h3>Invested each month</h3>${monthBars(rows.slice(-12), 'invested', '--series-1', 'Invested')}` : ''}` : ''}
+    ${gaps.length ? `<p class="small muted">Some months have no statement for ${esc(gaps.join(' and '))}. <a href="#monthly" data-action="trends">See which</a></p>` : ''}</section>
+  ${cats.length ? `<section class="card"><h2>Where most of it went</h2><ul class="bars">${cats.map(([k, x]) => `<li class="catbar">${chip(CAT_ICON[k] || 'circle-ellipsis')}<div class="grow"><span class="bar-head"><span>${esc(k)} <small class="muted">${pct((x / all) * 100, 0)}</small></span><b>${money(x)}</b></span>${meter(x / cats[0][1])}</div></li>`).join('')}</ul></section>` : ''}`;
+}
 pages.dashboard = () => {
   const name = state.profile.name ? `, ${esc(state.profile.name.split(' ')[0])}` : '';
   if (!state.holdings.length && !state.cards.length && !state.sips.length) {
@@ -288,6 +315,7 @@ pages.dashboard = () => {
       <p>See everything you own in one place, get a reminder before every SIP, bill and premium, and a short to-do list so you don't have to think about it.</p>
       <ol class="steps"><li><b>Pick what you have</b> (mutual funds, EPF, FDs, cards…)</li><li><b>Add each one</b>: statements import in one tap, the rest is a short form</li><li><b>Once a month</b>, a 2-minute update keeps it accurate</li></ol>
       <a class="btn primary big" href="#setup">Set up my accounts · 5 min</a>
+      <label class="btn big">I have a backup<input type="file" data-import hidden></label>
       <button class="btn big ghost" data-action="load-demo">Look around with demo data first</button>
       <p class="small muted">Everything stays on this phone. Nothing is uploaded.</p></div>`;
   }
@@ -324,20 +352,19 @@ pages.dashboard = () => {
     <div class="hero-row"><div><small>Investments</small><b>${short(S.assets - S.byClass.cash)}</b></div><div><small>In the bank</small><b>${short(S.byClass.cash)}</b></div><div><small>You owe</small><b>${short(S.loans + S.cardDebt)}</b></div></div>
   </section>
   ${resultHtml()}
+  ${repairCard()}
+  ${sinceApril()}
+  ${rc ? `<section class="card lesson-mini">${chip('target')}<div class="grow"><b>${short(rc.target)}: ${whenText(An.monthsTo(rc.target, rc.plan))}</b><div class="muted small">at ${money(rc.plan.monthly)} invested a month</div></div><a class="btn small" href="#monthly" data-action="trends">Change</a></section>` : ''}
   ${!state.settings.guideSeen ? `<section class="card lesson-mini">${chip('compass')}<div class="grow"><b>New: a quick tour and guide</b><div class="muted small">See what each screen does in a minute</div></div><span class="pair"><button class="btn small primary" data-action="tour">Start</button><button class="btn small ghost" data-action="guide-off">Hide</button></span></section>` : ''}
+  <section class="card needs"><h2>${todos.length ? `Needs you <span class="count">${todos.length}</span>` : 'Nothing needs you'}</h2>
+    ${todos.length ? todoHtml(todos) : ''}
+    ${chk.count ? `<details class="small checked"><summary>${icon('circle-check')} ${plural(chk.count, 'transaction')} checked</summary><p class="muted">${fmtDate(chk.from)} to ${fmtDate(chk.to)}</p><ul>${chk.passed.map((x) => `<li>✓ ${esc(veil(x))}</li>`).join('')}</ul></details>` : '<p class="muted small">Add a bank or card statement and the app checks it for double charges, fees, missed SIPs and unpaid bills.</p>'}</section>
   <section class="tiles4">
     ${tile('monthly', 'shopping-bag', `Spent in ${mon}`, flows.length ? short(mv.spending) : '—', flows.length ? (base && Math.abs(diff) < 1 ? 'same as last month' : base ? `${short(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than ${pc ? 'by this day in ' : ''}${L.monthLabel(L.prevMonth(m)).split(' ')[0]}` : `${short(mv.moneyIn)} came in`) : 'Add a statement')}
     ${tile('monthly', 'piggy-bank', `Left over in ${mon}`, flows.length ? short(mv.moneyIn - mv.spending - mv.invested) : '—', flows.length ? `after ${short(mv.invested)} invested` : 'Add a statement')}
     ${tile('holdings', 'trending-up', 'Gains and interest', S.invested || S.bankInterest ? `<span class="${signCls(gained)}">${short(gained)}</span>` : '—', S.bankInterest ? `with ${short(S.bankInterest)} bank interest` : S.invested ? `${Number.isFinite(S.portfolioXirr) ? `${pct(S.portfolioXirr)} a year` : `${pct(gainPct)} on ${short(S.invested)}`}` : 'Add investments')}
     ${tile('cards', 'credit-card', 'Next card bill', bill ? short(bill.amount) : state.cards.length ? 'All paid' : '—', bill ? `due ${F.parseDate(bill.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : state.cards.length ? 'nothing due' : 'Add a card bill')}
   </section>
-  ${rc ? `<section class="card lesson-mini">${chip('target')}<div class="grow"><b>${short(rc.target)}: ${whenText(An.monthsTo(rc.target, rc.plan))}</b><div class="muted small">at ${money(rc.plan.monthly)} invested a month</div></div><a class="btn small" href="#monthly" data-action="trends">Change</a></section>` : ''}
-  <section class="card needs"><h2>${todos.length ? `Needs you <span class="count">${todos.length}</span>` : 'Nothing needs you'}</h2>
-    ${todos.length ? todoHtml(todos) : ''}
-    ${chk.count ? `<details class="small checked"><summary>${icon('circle-check')} ${plural(chk.count, 'transaction')} checked</summary><p class="muted">${fmtDate(chk.from)} to ${fmtDate(chk.to)}</p><ul>${chk.passed.map((x) => `<li>✓ ${esc(veil(x))}</li>`).join('')}</ul></details>` : '<p class="muted small">Add a bank or card statement and the app checks it for double charges, fees, missed SIPs and unpaid bills.</p>'}</section>
-  ${flows.length ? `<section class="card"><div class="row-between"><h2>Money in and out</h2><a class="more-link" href="#monthly" data-action="trends">Analytics</a></div>${flowChart(flows.slice(-6))}</section>` : ''}
-  ${top.length ? `<section class="card"><div class="row-between"><h2>Where it went in ${mon}</h2><a class="more-link" href="#monthly">All</a></div>
-    <ul class="bars">${top.map(([k, x]) => `<li class="catbar">${chip(CAT_ICON[k] || 'circle-ellipsis')}<div class="grow"><span class="bar-head"><span>${esc(k)}</span><b>${money(x)}</b></span>${meter(x / topMax)}</div></li>`).join('')}</ul></section>` : ''}
   ${ownTotal ? `<section class="card"><div class="row-between"><h2>What you own</h2><a class="more-link" href="#holdings">Details</a></div>${stackBar(S.byClass, ownTotal)}
     <ul class="own">${own.map((k) => `<li><i class="sw" style="background:${classColor(k)}"></i><span class="grow">${esc(ASSET_CLASSES[k])}</span><span class="muted">${pct((S.byClass[k] / ownTotal) * 100, 0)}</span><b>${short(S.byClass[k])}</b></li>`).join('')}</ul></section>` : ''}
   ${recent.length ? `<section class="card"><div class="row-between"><h2>Latest transactions</h2><a class="more-link" href="#monthly">All</a></div><ul class="txns">${recent.map(txnRow).join('')}</ul></section>` : ''}
@@ -671,7 +698,7 @@ function resultHtml() {
   if (!r) return '';
   return `<div class="card" id="intake-result"><h2>${r.saved.length ? `Added ${plural(r.saved.length, 'file')}` : 'Nothing added'}</h2>
     <ul class="list">${r.saved.map((x) => `<li><span>✓</span><div class="grow">${esc(x)}</div></li>`).join('')}${r.left.map((x) => `<li><div class="grow"><b>${esc(x.name)}</b><div class="small neg">Not added: ${esc(x.why)}</div></div></li>`).join('')}</ul>
-    ${r.left.length ? '<a class="btn" href="#add">Try again</a> ' : ''}${r.snap ? '<button class="btn" data-action="intake-undo">Undo</button> ' : ''}<button class="btn" data-action="intake-done">OK</button></div>`;
+    ${r.left.length ? '<a class="btn" href="#add">Try again</a> ' : ''}${r.snap ? '<button class="btn" data-action="intake-undo">Undo</button> ' : ''}${r.saved.length && Bk.isOn() && !Bk.isAuto() ? '<button class="btn primary" data-action="share-backup">Send backup to Drive</button> ' : ''}<button class="btn" data-action="intake-done">OK</button></div>`;
 }
 
 /** Files or text sent here with the phone's Share button (the service worker leaves them in a private cache). */
@@ -1342,12 +1369,13 @@ pages.privacy = () => {
     ${state.settings.notifications ? row('bell', 'App alerts', 'To show alerts in the background, the days something is due are kept outside the PIN lock. No names or amounts, only words like "Card bill due 5 Jan".') : ''}
     ${row('trending-up', 'Your funds stay private too', 'The app downloads prices for every fund in India and picks yours on the phone.')}</ul></section>
   <section class="card"><h2>PIN lock ${Vault.isOpen() ? '<span class="pill ok">On</span>' : '<span class="pill">Off</span>'}</h2>${lockCard()}</section>
+  ${backupCard()}
   <section class="card"><h2>What to look after</h2><ul class="list">
     ${Vault.isOpen() ? row('lock', 'Your PIN is the only key', 'If you forget it, only a backup can bring your data back. Six digits stop someone picking up your phone; use a longer one for stronger protection if the data itself is copied.') : row('lock', 'Anyone who can unlock your phone can open the app', 'The data is not encrypted yet. Set a PIN above.')}
     ${row('file-down', 'If the phone or browser data is lost, so is this', `${state.settings.lastBackup ? `Last backup ${agoWords(state.settings.lastBackup)}.` : 'You have not saved a backup yet.'} Give it a password so nobody else can open the file.`)}
     ${row('circle-check', storageKept ? 'Your phone will not clear this by itself' : 'Add the app to your home screen', storageKept ? 'Chrome has agreed to keep this data even when space runs low. Clearing Chrome\'s data yourself still erases it.' : 'Chrome may clear a website\'s data if the phone runs very low on space. It rarely does this to installed apps.')}
     ${row('credit-card', `${n ? plural(n, 'statement password') : 'No statement passwords'} remembered`, n ? (Vault.isOpen() ? 'Encrypted with your PIN, never in backups.' : 'Saved as plain text on this phone until you set a PIN. Never in backups.') : 'You can choose this when opening a locked PDF.')}</ul>
-    <div class="toolbar"><button class="btn primary" data-action="export-json">Save a backup</button>${n ? '<button class="btn" data-action="pw-forget">Forget passwords</button>' : ''}<button class="btn danger" data-action="reset">Erase everything</button></div></section>`;
+    <div class="toolbar">${n ? '<button class="btn" data-action="pw-forget">Forget passwords</button>' : ''}<button class="btn danger" data-action="reset">Erase everything</button></div></section>`;
 };
 
 pages.planner = () => {
@@ -1541,13 +1569,12 @@ pages.settings = () => {
   <div class="card"><h2>Statement passwords</h2>
     <p class="small muted">${savedPasswords().length ? `${plural(savedPasswords().length, 'password')} remembered on this phone so your statements open without asking. They are not included in backups.` : 'None remembered. When you open a protected statement you can choose to remember the password that works, on this phone only.'}</p>
     ${savedPasswords().length ? '<button class="btn danger" data-action="pw-forget">Forget remembered passwords</button>' : ''}</div>
-  <div class="card"><h2>Backup &amp; data</h2><div class="toolbar">
-    <button class="btn primary" data-action="share-backup">Back up to Google Drive</button>
-    <button class="btn" data-action="export-json">Save on this phone</button>
-    <label class="btn">Restore a backup<input type="file" accept="application/json,.json" data-import hidden></label>
+  ${backupCard()}
+  <div class="card"><h2>Other data tools</h2><div class="toolbar">
+    <button class="btn" data-action="export-json">Save a file on this phone</button>
     <button class="btn" data-action="load-demo">Load demo data</button>
     <button class="btn danger" data-action="reset">Erase everything</button></div>
-    <p class="small muted">${state.settings.lastBackup ? `Last backup ${agoWords(state.settings.lastBackup)}. ` : ''}Your data is only on this phone, so save a backup once a month and keep it somewhere else.</p></div>`;
+    <p class="small muted">Version ${VERSION}</p></div>`;
 };
 
 // ---------- entity forms ----------
@@ -1775,41 +1802,105 @@ function recomputePending() {
 }
 
 const isBackup = (j) => !!j && (j.wealthOsBackup === 1 || !!(j.profile && Array.isArray(j.holdings)));
-/** Replace everything with a backup, after asking. True when it was restored. */
+/** Open a backup: move it here for good, or only look at it. True when it was opened. */
 async function restoreBackup(json) {
-  let text = JSON.stringify(json);
-  if (json.wealthOsBackup) {
-    for (let again = false; ; again = true) {
-      const v = await openForm('Open your backup', [{ key: 'pw', label: 'Backup password', type: 'password', required: true }], {}, { okLabel: 'Open', extraHtml: again ? '<div class="callout warn small" role="alert">That password is not right.</div>' : '' });
-      if (!v) return false;
-      toast('Opening…');
-      text = await Vault.openBackup(v.pw, json);
-      if (text != null) break;
-    }
+  const big = matchMedia('(pointer: fine)').matches, how = { key: 'how', label: 'What do you want to do?', type: 'select', options: { look: 'Just look. Nothing is saved on this device', keep: 'Move my data to this device' } };
+  let text = JSON.stringify(json), mode = '';
+  for (let again = false; ; again = true) {
+    const v = await openForm('Open your backup', [...(json.wealthOsBackup ? [{ key: 'pw', label: 'Backup password', type: 'password', required: true }] : []), how], { how: mode || (big ? 'look' : 'keep') }, { okLabel: 'Open', extraHtml: again ? '<div class="callout warn small" role="alert">That password is not right.</div>' : '' });
+    if (!v) return false;
+    mode = v.how;
+    if (!json.wealthOsBackup) break;
+    toast('Opening…');
+    text = await Vault.openBackup(v.pw, json);
+    if (text != null) break;
   }
   const next = Store.importJson(text), has = state.holdings.length + state.txns.length;
-  if (has && !confirm(`Replace what is on this phone (${plural(state.holdings.length, 'holding')}, ${plural(state.txns.length, 'transaction')}) with the backup (${plural(next.holdings.length, 'holding')}, ${plural(next.txns.length, 'transaction')})?`)) return false;
-  state = next;
+  if (mode === 'look') { Vault.lookOnly(); state = next; repairSaved(); location.hash = '#dashboard'; return true; }
+  if (Vault.isLooking()) { alert('You are only looking right now. Close this copy first, then open the backup again to move it here.'); return false; }
+  if (has && !confirm(`Replace what is on this device (${plural(state.holdings.length, 'holding')}, ${plural(state.txns.length, 'transaction')}) with the backup (${plural(next.holdings.length, 'holding')}, ${plural(next.txns.length, 'transaction')})?`)) return false;
+  state = next; repairSaved();
   return true;
 }
-async function saveBackup(share = false) {
+// ---------- backup to Drive ----------
+/** What goes into a backup, dated today. */
+const backupJson = () => { const c = JSON.parse(persisted()); c.settings.lastBackup = todayIso(); c.settings.backupSize = T.recordCount(state); return JSON.stringify(c); };
+const markBackup = () => { state.settings.lastBackup = todayIso(); state.settings.backupSize = T.recordCount(state); Store.save(JSON.parse(persisted())); };
+/** Choose the backup password once. */
+async function setupBackup() {
+  const fields = [{ key: 'pw', label: 'Backup password (8 characters or more)', type: 'password' }, { key: 'again', label: 'Type it again', type: 'password' }];
+  for (let why = ''; ;) {
+    const v = await openForm('Lock your backups', fields, {}, { okLabel: 'Next', extraHtml: `${why ? `<div class="callout warn small" role="alert">${why}</div>` : ''}<p class="small muted">You choose this once. The file is locked before it leaves the phone, so Google can't read it. You need this password to open it on a new phone or laptop, and <b>nobody can recover it</b>. Write it down somewhere that isn't this phone.</p>` });
+    if (!v) return false;
+    why = v.pw !== v.again ? 'The two passwords are different.' : v.pw.length < 8 ? 'Use at least 8 characters.' : Vault.weakPin(v.pw);
+    if (why) continue;
+    toast('Preparing…'); await Bk.turnOn(v.pw); render();
+    return true;
+  }
+}
+async function sendBackup() {
+  if (!Bk.isOn()) { if (await setupBackup()) toast('Ready. Now tap Send to Drive.'); return; }
+  const file = new File([await Bk.make(backupJson())], `wealth-os-backup-${todayIso()}.txt`, { type: 'text/plain' }); // Android's share sheet does not take .json
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); markBackup(); render(); return toast('Sent. Check once that it is in Drive.'); } catch (e) { if (e.name === 'AbortError') return toast('Not sent.'); }
+  }
+  Store.download(file, file.name); markBackup(); render(); toast('Saved to Downloads. Move it to Drive from there.');
+}
+async function connectBackup() {
+  if (!Bk.isOn() && !(await setupBackup())) return;
+  try { await Bk.connect(backupJson(), 'wealth-os-backup.txt'); markBackup(); render(); toast('Working. This file now updates by itself.'); }
+  catch (e) { if (e.name !== 'AbortError') { console.warn(e); alert('Your phone could not keep that file updated. Use Send to Drive instead, which works the same way with one tap.'); } }
+}
+let autoTimer = 0, autoAsk = false;
+function backupSoon() { if (!Bk.isAuto() || Vault.isLooking()) return; clearTimeout(autoTimer); autoTimer = setTimeout(() => runAuto(), 3000); }
+async function runAuto(asked = false) {
+  if (T.recordCount(state) < (state.settings.backupSize || 1) / 2) return; // never write a nearly empty app over a good backup
+  try { const r = await Bk.auto(backupJson(), asked); autoAsk = r === 'ask' && !asked; if (r === 'saved') markBackup(); } catch (e) { console.warn('Automatic backup failed', e); }
+}
+const backupStatus = () => (Bk.isAuto() ? `Updating <b>${esc(Bk.fileName())}</b> by itself. Last saved ${agoWords(state.settings.lastBackup)}.` : state.settings.lastBackup ? `Last backup ${agoWords(state.settings.lastBackup)}.` : '<b>No backup yet.</b> If this phone is lost, the data is lost too.');
+function backupCard() {
+  if (Vault.isLooking()) return '';
+  return `<section class="card" id="backup"><h2>If your phone is lost</h2><p class="small">${backupStatus()}</p>
+    <div class="toolbar"><button class="btn primary" data-action="share-backup">${Bk.isOn() ? 'Send to Drive' : 'Set up Drive backup'}</button>${Bk.canAuto() && !Bk.isAuto() ? '<button class="btn" data-action="backup-auto">Keep one file updated</button>' : ''}${Bk.isOn() ? '<button class="btn ghost" data-action="backup-pw">Change password</button>' : ''}</div>
+    <p class="small muted">The file is locked with your password before it leaves the phone. <b>Send to Drive</b> opens Share: choose Drive.${Bk.canAuto() && !Bk.isAuto() ? ' <b>Keep one file updated</b> lets you choose a file once and then saves after every change. It does not work on every phone; the app checks and tells you.' : ''}</p>
+    <h3>On a new phone or a laptop</h3><p class="small">Open this same page there, tap <b>Open a backup</b>, choose the file from Drive and type the backup password. On a laptop choose <b>Just look</b>, and nothing stays behind on it.</p>
+    <label class="btn">Open a backup<input type="file" data-import hidden></label></section>`;
+}
+// ---------- corrections to what is already saved ----------
+function repairSaved() {
+  const s = state.settings, said = [];
+  if (s.repairV !== Rp.REPAIR_VERSION) {
+    const moved = Object.entries(Rp.resort(state)).sort((a, b) => b[1] - a[1]), n = moved.reduce((a, [, x]) => a + x, 0);
+    if (n) said.push(`${plural(n, 'payment')} sorted again: ${moved.slice(0, 4).map(([c, x]) => `${x} to ${c}`).join(', ')}${moved.length > 4 ? ' and more' : ''}`);
+    s.repairV = Rp.REPAIR_VERSION;
+  }
+  const inv = state.txns.filter((t) => t.cat === 'Investments').length, r = state.orders.length ? followOrders() : null, more = state.txns.filter((t) => t.cat === 'Investments').length - inv;
+  if (r?.made.length) said.push(`${plural(r.made.length, 'investment')} created from your orders: ${r.made.slice(0, 3).join(', ')}`);
+  if (r?.updated.length) said.push(`${plural(r.updated.length, 'holding')} brought up to date with your orders`);
+  if (more > 0) said.push(`${plural(more, 'bank payment')} matched to your orders and counted as invested`);
+  if (said.length) s.repaired = [...(s.repaired || []), ...said].slice(-6);
+}
+const BANK_NAMES = ['Canara Bank', 'SBI', 'HDFC Bank', 'ICICI Bank', 'Axis Bank', 'Indian Bank', 'Kotak Bank'];
+function repairCard() {
+  const said = state.settings.repaired || [], ask = Rp.doubts(state);
+  if (!said.length && !ask.length) return '';
+  const eg = (q) => q.rows.map((t) => `${esc(M.payee(t.desc))} ${money(Math.abs(t.amount))} on ${fmtDate(t.date)}`).join('<br>');
+  const name = (id) => esc(state.holdings.find((h) => h.id === id)?.name || '');
+  const opts = (skip) => `<option value="">Another bank…</option>${BANK_NAMES.filter((b) => !skip.includes(b)).map((b) => `<option>${b}</option>`).join('')}`;
+  return `<section class="card" id="repair">${ask.map((q) => (q.type === 'bank' ? `<h2>Which bank is ${name(q.id)}?</h2><p class="small muted">From this account:<br>${eg(q)}</p><div class="toolbar"><button class="btn primary" data-action="fix-bank" data-id="${q.id}" data-bank="Canara Bank">Canara Bank</button><button class="btn" data-action="fix-bank" data-id="${q.id}" data-bank="SBI">It is SBI</button><select data-fixbank="${q.id}" aria-label="Another bank">${opts(['Canara Bank', 'SBI'])}</select></div>`
+    : `<h2>Two banks in one account?</h2><p class="small muted">${plural(q.count, 'payment')} in ${name(q.id)} look like they came from another bank, for example:<br>${eg(q)}</p><div class="toolbar"><button class="btn primary" data-action="fix-split" data-id="${q.id}" data-bank="Canara Bank">Move them to Canara Bank</button><button class="btn" data-action="fix-bank" data-id="${q.id}" data-bank="SBI">No, all SBI</button></div>`)).join('')}
+    ${said.length ? `<h2>Corrected in your saved data</h2><ul class="list">${said.map((x) => `<li><span>✓</span><div class="grow">${esc(veil(x))}</div></li>`).join('')}</ul><button class="btn" data-action="repair-ok">OK</button>` : ''}</section>`;
+}
+async function saveBackup() {
   const fields = [{ key: 'pw', label: 'Password for the file (8 characters or more)', type: 'password' }, { key: 'again', label: 'Type it again', type: 'password' }];
   for (let why = ''; ;) {
-    const v = await openForm(share ? 'Send a locked backup' : 'Save a backup', fields, {}, { okLabel: share ? 'Next' : 'Save', extraHtml: `${why ? `<div class="callout warn small" role="alert">${why}</div>` : ''}<p class="small muted">You need this password to restore it, and nobody can recover it for you. ${share ? 'The file is locked on this phone first, so Google Drive only ever holds a file it cannot read.' : 'Leave both empty for a file without a password, which anyone who has it can read.'}</p>` });
+    const v = await openForm('Save a backup', fields, {}, { okLabel: 'Save', extraHtml: `${why ? `<div class="callout warn small" role="alert">${why}</div>` : ''}<p class="small muted">You need this password to restore it, and nobody can recover it for you. Leave both empty for a file without a password, which anyone who has it can read.</p>` });
     if (!v) return;
     if (v.pw !== v.again) { why = 'The two passwords are different.'; continue; }
-    if (share && !v.pw) { why = 'A backup that leaves the phone needs a password.'; continue; }
     if (v.pw && v.pw.length < 8) { why = 'Use at least 8 characters.'; continue; }
     if (v.pw && Vault.weakPin(v.pw)) { why = Vault.weakPin(v.pw); continue; }
     toast('Preparing…');
     const text = persisted(), blob = v.pw ? new Blob([await Vault.sealBackup(v.pw, text)], { type: 'application/json' }) : Store.exportJson(JSON.parse(text));
-    if (share) {
-      const file = new File([blob], `wealth-os-backup-${todayIso()}.txt`, { type: 'text/plain' }); // Android's share sheet does not take .json
-      if (navigator.canShare?.({ files: [file] })) {
-        try { await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return toast('Not sent.'); Store.download(file, file.name); toast('Sharing did not open, so it was saved to Downloads.'); }
-        state.settings.lastBackup = todayIso(); persist(); render(); return;
-      }
-    }
     Store.download(blob, `wealth-os-backup-${todayIso()}.json`);
     state.settings.lastBackup = todayIso();
     persist(); render(); toast('Saved to Downloads. Keep a copy somewhere other than this phone.');
@@ -2150,7 +2241,7 @@ const SAVE_SETUP = {
 const actions = {
   'toggle-nav': () => $('#nav').classList.toggle('open'),
   'load-demo': () => { if (state.holdings.length && !confirm('Replace your current data with demo data?')) return; state = Store.demoState(); persist(); render(); toast('Demo data loaded. Erase it from Settings when you are ready.'); },
-  reset: () => { if (!confirm('Erase all Wealth OS data in this browser? Export a backup first if you need it.')) return; state = Store.emptyState(); Vault.erase(); R.publish(state, false).catch(() => {}); render(); toast('Everything is erased.'); },
+  reset: () => { if (!confirm('Erase all Wealth OS data in this browser? Export a backup first if you need it.')) return; state = Store.emptyState(); Bk.turnOff().then(() => Vault.erase()); Vault.erase(); R.publish(state, false).catch(() => {}); render(); toast('Everything is erased.'); },
   'export-json': () => saveBackup(),
   'export-csv': () => {
     const from = state._fy || An.fyStart(todayIso()), y = +from.slice(0, 4), list = state.txns.filter((t) => t.date >= from && t.date <= `${y + 1}-03-31`).sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -2266,7 +2357,13 @@ const actions = {
   'open-month': (el) => { state._view = 'month'; state._month = el.dataset.month; state._acct = ''; state._cat = ''; render(); scrollTo(0, 0); },
   'order-same': (el) => { const h = state.holdings.find((x) => x.id === el.dataset.id); if (h) (h.orderNames ||= []).push(el.dataset.key); followOrders(); persist(); render(); },
   'order-new': (el) => { (state.settings.separate ||= []).push(el.dataset.key); followOrders(); persist(); render(); refreshNavs(true); },
-  'share-backup': () => saveBackup(true),
+  'share-backup': () => sendBackup(),
+  'backup-auto': () => connectBackup(),
+  'backup-pw': async () => { if (confirm('Set a new backup password? Files already in Drive still open with the old one.') && await setupBackup()) toast('Done. Send a new backup now.'); },
+  'look-close': () => location.reload(),
+  'repair-ok': () => { delete state.settings.repaired; persist(); render(); },
+  'fix-bank': (el) => { Rp.setBank(state, el.dataset.id, el.dataset.bank); persist(); render(); toast('Saved.'); },
+  'fix-split': (el) => { const n = Rp.splitAccount(state, el.dataset.id, el.dataset.bank, uid); persist(); render(); toast(`${plural(n, 'payment')} moved to ${el.dataset.bank}.`); },
   'money-view': (el) => { state._view = el.dataset.view; render(); },
   'acct-pick': (el) => { state._acct = state._acct === el.dataset.key ? '' : el.dataset.key; state._cat = ''; state._allTxns = false; render(); scrollTo(0, 0); },
   'modal-delete': () => $('#modal').close('delete'),
@@ -2381,6 +2478,7 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el || !actions[el.dataset.action]) return;
   if (el.tagName === 'A' && el.dataset.action !== 'open-lesson') e.preventDefault();
+  if (Vault.isLooking() && ['reset', 'set-pin', 'remove-pin', 'lock-now', 'share-backup', 'backup-auto', 'backup-pw', 'load-demo', 'pw-forget'].includes(el.dataset.action)) return toast('You are only looking at a copy here.');
   actions[el.dataset.action](el);
 });
 document.addEventListener('dragover', (e) => { if (e.target.closest?.('[data-dropzone]')) e.preventDefault(); });
@@ -2416,7 +2514,7 @@ document.addEventListener('change', (e) => {
     file.text().then(async (txt) => {
       let json; try { json = JSON.parse(txt); } catch { /* not JSON */ }
       if (!isBackup(json)) throw new Error('That is not a Wealth OS backup. Pick the file you saved from this app.');
-      if (await restoreBackup(json)) { persist(); render(); toast('Backup restored.'); }
+      if (await restoreBackup(json)) { persist(); render(); toast(Vault.isLooking() ? 'Opened. Nothing is saved on this device.' : 'Your data is on this device now.'); }
     }).catch((err) => alert(err.message));
   }
   else if (t.matches('[data-layoutfile]')) { const fs = [...t.files]; t.value = ''; if (fs.length) showLayout(fs); }
@@ -2434,6 +2532,7 @@ document.addEventListener('change', (e) => {
   else if (t.matches('[data-carddate]')) { state._cardDate = t.value; render(); }
   else if (t.matches('[data-jf]')) { state._jf = t.value; render(); }
   else if (t.dataset.calc) { state._calc = { ...(state._calc || { monthly: 10000, rate: 12, years: 15, step: 10, lump: 0 }), [t.dataset.calc]: +t.value }; render(); }
+  else if (t.matches('[data-fixbank]') && t.value) { Rp.setBank(state, t.dataset.fixbank, t.value); persist(); render(); toast('Saved.'); }
   else if (t.matches('[data-reach]')) { state.settings.reach = { ...state.settings.reach, [t.dataset.reach]: t.type === 'checkbox' ? t.checked : t.value === '' ? '' : Math.max(0, +t.value) }; if (t.value === '' && t.dataset.reach !== 'monthly') delete state.settings.reach[t.dataset.reach]; persist(); render(); }
   else if (t.matches('[data-newmoney]')) { state._newMoney = +t.value; render(); }
   else if (t.dataset.pos) { state._pos = { ...(state._pos || { capital: +state.profile.tradingCapital || 100000, risk: 1, entry: '', stop: '' }), [t.dataset.pos]: t.value }; render(); }
@@ -2451,6 +2550,7 @@ function render() {
   const sel = active && active.matches?.('input[data-calc],input[data-pos],input[data-newmoney]') ? `[data-${Object.keys(active.dataset)[0]}${active.dataset.calc ? `="${active.dataset.calc}"` : active.dataset.pos ? `="${active.dataset.pos}"` : ''}]` : null;
   main.innerHTML = pages[tab]();
   if (tab !== tourAt()) tourEnd();
+  if (Vault.isLooking()) main.insertAdjacentHTML('afterbegin', `<div class="callout looking"><span class="grow"><b>Just looking.</b> This is a copy from ${fmtDate(state.settings.lastBackup)}. Changes here are not saved.</span><button class="btn small" data-action="look-close">Close</button></div>`);
   if (G.SECTIONS.some((s) => s.id === tab)) $('h1', main)?.insertAdjacentHTML('beforeend', ` <button class="help" data-action="help" data-id="${tab}" aria-label="How this screen works">?</button>`);
   if (tab === 'guide' && state._guide) { const el = document.getElementById(`g-${state._guide}`); state._guide = ''; if (el) { el.open = true; setTimeout(() => el.scrollIntoView({ block: 'start' }), 0); } }
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
@@ -2462,14 +2562,17 @@ addEventListener('hashchange', () => { hideTip(); $('#nav').classList.remove('op
 
 Vault.whenFails((e) => alert(`Your last change was not saved: ${e.message}`));
 autoLock(() => +state.settings.lockAfter || 5);
+if (state.txns.length || state.orders.length) { const was = persisted(); repairSaved(); if (persisted() !== was) Store.save(JSON.parse(persisted())); } // before the first screen, so it shows the corrected figures
+await Bk.load();
 render();
+backupSoon();
+addEventListener('click', () => { if (autoAsk) { autoAsk = false; runAuto(true); } }, true); // Chrome wants a tap before it lets the file be updated again
 wakeForReminders();
 if (state.holdings.length || state.txns.length) navigator.storage?.persist?.().then((ok) => { storageKept = ok; }).catch(() => {});
 openShared().catch((e) => console.warn('Shared files could not be opened', e));
 notifyIfDue();
 // fund prices refresh by themselves once a day when the app is opened online
 if (navigator.onLine !== false && state.settings.navCheckedOn !== todayIso()) refreshNavs(true);
-if (state.orders.length) { const r = followOrders(); if (r.made.length || r.updated.length) Store.save(JSON.parse(persisted())); }
 A.learn(state, todayIso());
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadOne = !!navigator.serviceWorker.controller;

@@ -162,8 +162,9 @@ export function todoList(state, today = new Date(), limit = 6) {
 
   // everything lives on this phone only, so a lost phone without a backup means starting again
   const nowIso = isoDate(today), backed = state.settings?.lastBackup, since = backed ? ageDays(backed, today) : 999;
-  if (state.holdings.length + (state.txns?.length || 0) >= 3 && since > 35 && !state.audit?.ok?.[`gap:backup:${nowIso.slice(0, 7)}`]) {
-    out.push({ id: 'backup', level: 'warning', title: backed ? 'Save a new backup' : 'Save your first backup', detail: backed ? `The last one is ${since} days old.` : 'Your data is only on this phone. Without a backup, losing the phone means losing it.', action: 'backup', month: nowIso.slice(0, 7), label: 'Save' });
+  const changed = recordCount(state) !== (state.settings?.backupSize ?? recordCount(state)); // new statements since the last one
+  if (state.holdings.length + (state.txns?.length || 0) >= 3 && (since > 35 || (changed && since >= 1)) && !state.audit?.ok?.[`gap:backup:${nowIso.slice(0, 7)}`]) {
+    out.push({ id: 'backup', level: 'warning', title: backed ? 'Save a new backup' : 'Save your first backup', detail: backed ? (changed ? 'You have added data since the last one.' : `The last one is ${since} days old.`) : 'Your data is only on this phone. Without a backup, losing the phone means losing it.', action: 'backup', month: nowIso.slice(0, 7), label: 'Save' });
   }
 
   // the tax-free limit on long-term gains does not carry over, so mention it while there is time to use it
@@ -179,3 +180,6 @@ export function todoList(state, today = new Date(), limit = 6) {
 
   return out.sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level]).slice(0, limit);
 }
+
+/** How much is saved, to tell whether anything was added since the last backup. */
+export const recordCount = (s) => s.holdings.length + (s.txns?.length || 0) + (s.orders?.length || 0) + (s.cards?.length || 0);

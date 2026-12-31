@@ -71,6 +71,8 @@ index.html            app shell
 css/styles.css        light/dark theme, colour-blind-safe chart palette
 js/finance.js         pure finance maths (tested)
 js/store.js           state, localStorage, backup, demo data
+js/repair.js          corrects data that is already saved when the rules improve
+js/backup.js          locked backups: send to Drive, one self-updating file, open on another device
 js/analytics.js       spending by account / bill, trends, EPF and bank interest
 js/guide.js           walkthrough text and tour stops
 js/gains.js           capital gains: oldest-first lots, tax-free limit, what to sell

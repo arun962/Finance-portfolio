@@ -8,9 +8,9 @@ const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 let key = null, head = null, mem = null; // mem: {state: JSON string, pw: [..]}
 let running = null, dirty = false, onError = () => {};
 
-async function derive(pin, salt, iter) {
+async function derive(pin, salt, iter, uses = ['encrypt', 'decrypt']) {
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, base, { name: 'AES-GCM', length: 256 }, false, uses);
 }
 async function seal(k, h, data) {
   const iv = crypto.getRandomValues(new Uint8Array(12)); // fresh for every save
@@ -61,7 +61,7 @@ export async function unprotect() {
   key = head = mem = null;
 }
 
-export function erase() { dirty = false; key = head = mem = null; for (const k of [VAULT, PLAIN, PW]) localStorage.removeItem(k); }
+export function erase() { dirty = false; key = head = mem = null; for (const k of [VAULT, PLAIN, PW]) localStorage.removeItem(k); try { indexedDB.deleteDatabase('wealth-os-backup'); } catch { /* not there */ } } // the last part lets go of the Drive file, so an empty app can't overwrite it
 
 async function write() {
   while (dirty) {
@@ -84,15 +84,24 @@ export async function flush() { while (running) await running; }
 // ---------- what the rest of the app uses; the same calls with or without a PIN ----------
 const guard = () => { if (exists() && !key) throw new Error('The app is locked.'); if (key && !exists()) throw new Error('This data was erased or unlocked in another tab.'); };
 export const readState = () => (key ? mem.state : localStorage.getItem(PLAIN));
-export function writeState(json) { guard(); if (key) { mem.state = json; touch(); } else localStorage.setItem(PLAIN, json); }
+let looking = false; // a backup opened only to look at: nothing is written on this device
+export const lookOnly = () => { looking = true; };
+export const isLooking = () => looking;
+export function writeState(json) { if (looking) return; guard(); if (key) { mem.state = json; touch(); } else localStorage.setItem(PLAIN, json); }
 export function readPasswords() { try { const a = key ? mem.pw : JSON.parse(localStorage.getItem(PW) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } }
-export function writePasswords(list) { guard(); if (key) { mem.pw = list; touch(); } else if (list.length) localStorage.setItem(PW, JSON.stringify(list)); else localStorage.removeItem(PW); }
+export function writePasswords(list) { if (looking) return; guard(); if (key) { mem.pw = list; touch(); } else if (list.length) localStorage.setItem(PW, JSON.stringify(list)); else localStorage.removeItem(PW); }
 
 // ---------- backup files locked with a password of their own ----------
 export async function sealBackup(password, stateJson) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   return seal(await derive(password, salt, ITERATIONS), { wealthOsBackup: 1, iter: ITERATIONS, salt: b64(salt) }, stateJson);
 }
+/** A key that can lock backups but not open them, to keep on this device. */
+export async function backupKey(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return { key: await derive(password, salt, ITERATIONS, ['encrypt']), salt: b64(salt) };
+}
+export const sealWith = (k, stateJson) => seal(k.key, { wealthOsBackup: 1, iter: ITERATIONS, salt: k.salt }, stateJson);
 /** The backup's text, or null when the password is wrong. */
 export async function openBackup(password, file) {
   if (!(file.iter >= 1000 && file.iter <= 5e6) || !file.salt || !file.iv || !file.body) throw new Error('This backup file is damaged.');
