@@ -41,7 +41,7 @@ export function addOrders(state, rows, newId) {
 export function orderGroups(state, orders = state.orders || []) {
   const groups = new Map();
   for (const o of orders) {
-    const mine = state.holdings.filter((h) => KINDS.includes(h.type) && (o.isin && h.isin ? h.isin === o.isin : nameKey(h.name) === nameKey(o.name)));
+    const mine = state.holdings.filter((h) => KINDS.includes(h.type) && ((o.isin && h.isin ? h.isin === o.isin : nameKey(h.name) === nameKey(o.name)) || h.orderNames?.includes(nameKey(o.name))));
     const f = folioKey(o.folio), fits = mine.filter((h) => !f || !folioKey(h.folio) || folioKey(h.folio) === f);
     const h = (f && fits.find((x) => folioKey(x.folio) === f)) || fits.find((x) => !x.ledger?.length) || fits[0] || null;
     const key = h ? h.id : `o:${o.isin || nameKey(o.name)}`;
@@ -49,6 +49,44 @@ export function orderGroups(state, orders = state.orders || []) {
     groups.get(key).rows.push(o);
   }
   return [...groups.values()];
+}
+
+const alike = (a, b) => { const A = new Set(nameKey(a).split(' ')), B = new Set(nameKey(b).split(' ')), both = [...A].filter((w) => B.has(w)).length; return both / (A.size + B.size - both); };
+/**
+ * Make investments follow the order history: what you still hold but never added becomes a holding, and holdings whose
+ * purchases added up before take in newer orders. A fund that may already be there under another name is asked about.
+ */
+export function syncOrders(state, newId, added = []) {
+  const fresh = new Set(added), out = { made: [], updated: [], ask: [] };
+  const known = orderGroups(state), withOrders = new Set(known.map((g) => g.holding).filter(Boolean));
+  for (const g of known) {
+    const f = fifo(g.rows, { share: g.type === 'stock' }), held = f.lots.reduce((a, l) => a + l.units, 0), cost = r2(f.lots.reduce((a, l) => a + l.units * l.cost, 0)), last = g.rows[g.rows.length - 1];
+    const h = g.holding;
+    if (h?.fromOrders) {
+      if (f.over > 0.0005) continue;
+      if (held < 0.0005) { state.holdings = state.holdings.filter((x) => x !== h); continue; }
+      if (Math.abs(h.units - held) > 0.0005) { h.units = r2(held * 1000) / 1000; h.invested = cost; out.updated.push(h.name); }
+      if (h.type !== 'mutual_fund' && last.date >= (h.navDate || '')) { h.price = last.price; h.navDate = last.date; }
+      continue;
+    }
+    if (h) {
+      const news = g.rows.filter((r) => fresh.has(r)), old = g.rows.filter((r) => !fresh.has(r)), upto = old.reduce((a, r) => (r.date > a ? r.date : a), '');
+      if (!news.length || !old.length || news.some((r) => r.date <= upto) || !historyOf(h, old)?.ok || historyOf(h, g.rows)?.ok) continue;
+      const before = fifo(old, { share: h.type === 'stock' }), was = before.lots.reduce((a, l) => a + l.units, 0);
+      if (before.over > 0.0005 || f.over > 0.0005 || Math.abs(was - h.units) > 0.02) continue;
+      h.units = r2(held * 1000) / 1000; h.invested = cost; out.updated.push(h.name);
+      continue;
+    }
+    if (f.over > 0.0005 || held < 0.0005) continue;
+    const free = state.holdings.filter((x) => KINDS.includes(x.type) && !withOrders.has(x) && !(g.rows[0].isin && x.isin && g.rows[0].isin !== x.isin));
+    const twin = free.filter((x) => Math.abs(x.units - held) <= Math.max(0.002, held * 0.0002) && alike(x.name, g.name) >= 0.3);
+    if (twin.length === 1) { (twin[0].orderNames ||= []).push(nameKey(g.name)); withOrders.add(twin[0]); continue; }
+    const like = free.filter((x) => alike(x.name, g.name) >= 0.5).sort((a, b) => alike(b.name, g.name) - alike(a.name, g.name))[0];
+    if (like && !(state.settings.separate || []).includes(nameKey(g.name))) { out.ask.push({ name: g.name, key: nameKey(g.name), like: like.name, id: like.id }); continue; }
+    const made = { id: newId(), name: g.name, type: KINDS.includes(g.type) ? g.type : 'mutual_fund', assetClass: g.assetClass || 'equity', units: r2(held * 1000) / 1000, price: last.price, value: 0, invested: cost, isin: g.rows[0].isin || '', schemeCode: '', navDate: last.date, startDate: '', txns: [], fromOrders: true };
+    state.holdings.push(made); withOrders.add(made); out.made.push(made.name);
+  }
+  return out;
 }
 
 // ---------- oldest units first ----------
@@ -100,6 +138,20 @@ export function historyOf(h, orders) {
   if (h.opening || led.length) consider(led, h.opening || null, 'statement');
   if (orders?.length) consider(orders.map((o) => ({ ...o, folio: h.folio ? '' : o.folio })), null, 'orders');
   consider(fromTxns(''), null, 'typed');
+  if (!tries.some((t) => t.ok) && orders?.length && hasCost(h) && h.units > 0) {
+    const rows = orders.map((o) => ({ ...o, folio: '' })), net = rows.reduce((a, o) => a + (o.side === 'buy' ? o.units : -o.units), 0), plain = fifo(rows, { share: h.type === 'stock' });
+    const cost = plain.lots.reduce((a, l) => a + l.units * l.cost, 0), k = h.units / net;
+    if (h.type === 'stock' && !(plain.over > 0.0005) && k > 1.05 && Math.abs(k * 20 - Math.round(k * 20)) < 0.01 && Math.abs(cost - h.invested) <= h.invested * 0.01) {
+      // same money, more shares: a split or bonus
+      tries.push({ ...plain, lots: plain.lots.map((l) => ({ ...l, units: l.units * k, cost: l.cost / k })), src: 'orders', held: h.units, first: rows[0].date, ok: true, split: k });
+    } else if (h.units - net > 0.0005) {
+      // the file starts after your first purchase: the older units carry the rest of what you paid
+      const n = tries.length; consider(rows, { date: rows.reduce((a, r) => (!a || r.date < a ? r.date : a), ''), units: h.units - net }, 'orders');
+      const t = tries[n], late = t?.lots.filter((l) => !l.before).reduce((a, l) => a + l.units * l.cost, 0);
+      if (t?.ok && h.invested - late <= 0 && t.lots.some((l) => l.before)) t.ok = false;
+      if (t) t.older = true;
+    }
+  }
   const best = tries.find((t) => t.ok) || tries.sort((a, b) => Math.abs(a.held - h.units) - Math.abs(b.held - h.units))[0];
   if (!best) return null;
   // units from before the first statement: their cost is what is left of the total cost
@@ -142,7 +194,7 @@ export function gainsView(state, today) {
   for (const h of state.holdings) {
     if (!KINDS.includes(h.type) || !(+h.units > 0) || !(+h.price > 0)) continue;
     const kind = taxKind(state, h.id, h), hist = historyOf(h, byId.get(h.id)?.rows);
-    const it = { h, kind, status: !hist ? 'none' : hist.ok ? 'ok' : 'gap', held: hist?.held, long: 0, short: 0, unknown: 0, est: false, next: null };
+    const it = { h, kind, status: !hist ? 'none' : hist.ok ? 'ok' : 'gap', held: hist?.held, long: 0, short: 0, unknown: 0, est: false, next: null, older: !!hist?.ok && !!hist.older, first: hist?.first, split: hist?.split, stale: !!h.fromOrders && h.type !== 'mutual_fund' };
     if (hist?.ok) {
       for (const l of hist.lots) {
         const lt = isLong(l.date, today);

@@ -152,3 +152,42 @@ export function earnings(state, today) {
   return { bank, epf, market: market ? r2(other.market) : null, deposits: deposits ? r2(other.deposits) : null, bankTotal: sum(bank, 'total'), bankFy: sum(bank, 'fy'), epfTotal: sum(epf, 'gain'), fy: fyLabel(today),
     total: r2(other.market + other.deposits + sum(bank, 'total') + sum(epf, 'gain')) };
 }
+
+// ---------- month on month, and where it leads ----------
+/** Every month from `from` on: what came in, went out and was invested. `missing`: bank accounts with no rows that month. */
+export function monthOnMonth(state, from, today) {
+  const now = today.slice(0, 7), out = [], rows = state.txns.filter((t) => t.date <= today), any = rows.map((t) => t.date.slice(0, 7)).concat(Object.keys(state.ledger?.months || {}), (state.orders || []).map((o) => o.date.slice(0, 7))).filter((m) => m >= from.slice(0, 7) && m <= now).sort();
+  if (!any.length) return [];
+  const banks = state.holdings.filter((h) => h.type === 'cash').map((h) => ({ name: h.name, months: new Set(rows.filter((t) => t.acct === `h:${h.id}`).map((t) => t.date.slice(0, 7))) })).filter((b) => b.months.size);
+  for (let m = any[0]; m <= now; m = nextMonth(m)) {
+    const v = monthView(state, m), epf = v.rows.filter((r) => r.type === 'epf').reduce((a, r) => a + r.added, 0), last = rows.filter((t) => t.date.startsWith(m)).map((t) => t.date).sort().pop() || '';
+    const has = !!(v.moneyIn || v.spending || v.invested), missing = banks.filter((b) => !b.months.has(m)).map((b) => b.name);
+    out.push({ m, in: r2(v.moneyIn), spent: r2(v.spending), invested: r2(v.invested), epf: r2(epf), left: r2(v.moneyIn - v.spending - v.invested), cats: v.spendCats, has, missing,
+      running: m === now && today.slice(8) < String(lastDay(m)) || (m === now && !!last && +last.slice(8) < lastDay(m) - 3) });
+  }
+  while (out.length && !out[out.length - 1].has) out.pop();
+  return out;
+}
+/** Averages over finished months, and by how much each grows or shrinks per month (a straight line through them). */
+export function pattern(rows, key) {
+  const full = rows.filter((r) => r.has && !r.running && !r.missing.length), use = full.length ? full : rows.filter((r) => r.has), ys = use.map((r) => r[key]), n = ys.length;
+  if (!n) return { avg: 0, recent: 0, perMonth: null, n: 0 };
+  const avg = ys.reduce((a, y) => a + y, 0) / n, mid = (n - 1) / 2, sxx = ys.reduce((a, _, i) => a + (i - mid) ** 2, 0), last = ys.slice(-6);
+  return { avg: r2(avg), recent: r2(last.reduce((a, y) => a + y, 0) / last.length), perMonth: n >= 3 ? r2(ys.reduce((a, y, i) => a + (i - mid) * (y - avg), 0) / sxx) : null, n };
+}
+/**
+ * Months until `target`. Investments grow at `rate` % a year with `monthly` added (raised `step` % each year);
+ * bank money grows at 2.5% with `saved` left over each month. null when it is not reached within 60 years.
+ */
+export function monthsTo(target, { invested = 0, monthly = 0, rate = 10, step = 0, bank = 0, saved = 0 }) {
+  let a = +invested, b = +bank, put = +monthly;
+  if (a + b >= target) return 0;
+  for (let k = 1; k <= 720; k++) {
+    if (k > 1 && (k - 1) % 12 === 0) put *= 1 + step / 100;
+    a = a * (1 + rate / 1200) + put; b = Math.max(0, b * (1 + 2.5 / 1200) + +saved);
+    if (a + b >= target) return k;
+  }
+  return null;
+}
+export const monthAfter = (today, n) => { const d = new Date(+today.slice(0, 4), +today.slice(5, 7) - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+export const MILESTONES = [1e5, 2.5e5, 5e5, 1e6, 2.5e6, 5e6, 1e7, 2.5e7, 5e7, 1e8, 2.5e8, 5e8, 1e9];

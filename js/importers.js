@@ -520,6 +520,7 @@ export function applyImport(state, plan, kind, newId) {
     if (kind === 'trades') { state.trades.push({ id: newId(), ...it }); added++; continue; }
     if (row.match) {
       const h = row.match;
+      delete h.fromOrders; // the broker's own figures take over
       if (!h.importKey) h.importKey = it.importKey;
       else if (h.importKey !== it.importKey && !(h.altKeys || []).includes(it.importKey)) h.altKeys = [...(h.altKeys || []), it.importKey];
       if (it.opening && (!h.opening || it.opening.date <= h.opening.date)) h.opening = it.opening;

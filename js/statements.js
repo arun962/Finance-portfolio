@@ -225,7 +225,7 @@ export const CATEGORIES = [
   ['Interest', /\binterest\b|\bint\.?\s*[-:]?\s*(cr|credit(ed)?|pd|paid|earned)\b|\bsb\s*int\b|\bsbint\b/i],
   ['Income', /salary|sal\s*cr|neft.*(pvt|ltd|limited|technolog)|dividend/i],
   ['Entertainment', /netflix|hotstar|prime\s*video|spotify|youtube|bookmyshow|\bpvr\b|\binox\b|sony\s*liv|zee5/i],
-  ['Investments', /groww|zerodha|upstox|kuvera|\bcoin\b|mutual\s*fund|\bmf\b|\bsip\b|\bnps\b|\bpran\b|\bppf\b|\brd\s|recurring\s*dep|bse\s*star|\bnsdl\b|\bcdsl\b|indian\s*clearing|\biccl\b/i],
+  ['Investments', /groww|next\s*billion|sbi\s*mf|sbimf|cams\s*pay|stock\s*brok|securities\s+(ltd|limited|pvt)|indmoney|zerodha|upstox|kuvera|\bcoin\b|mutual\s*fund|\bmf\b|\bsip\b|\bnps\b|\bpran\b|\bppf\b|\brd\s|recurring\s*dep|bse\s*star|\bnsdl\b|\bcdsl\b|indian\s*clearing|\biccl\b/i],
   ['Card payments', /sbi\s*card|cardspay|credit\s*card|\bcred\b|card\s*payment|bbps.*card|payment\s*received|thank\s*you/i],
   ['EMI & loans', /\bemi\b|loan|bajaj\s*fin|home\s*fin/i],
   ['Insurance', /\blic\b|sbi\s*life|insurance|premium|policy/i],
@@ -775,11 +775,23 @@ export function detectKind(text) {
 }
 export const KIND_LABEL = { bank: 'Bank statement', card: 'Credit-card bill', epf: 'EPF passbook', nps: 'NPS statement', insurance: 'Insurance policy document', cas: 'Mutual-fund statement (CAS)', mf: 'Mutual-fund folio statement', unknown: 'Statement not recognised' };
 
-/** Bank name and account last 4 digits from the statement header, for matching to your accounts. */
+const BANKS = [['SBI', 'SBIN', /state\s+bank\s+of\s+india|\bSBI\b|\bYONO\b/i], ['Canara Bank', 'CNRB', /canara/i], ['HDFC Bank', 'HDFC', /hdfc/i], ['ICICI Bank', 'ICIC', /icici/i], ['Axis Bank', 'UTIB', /axis\s+bank/i], ['Kotak Bank', 'KKBK', /kotak/i],
+  ['PNB', 'PUNB', /punjab\s+national/i], ['Bank of Baroda', 'BARB', /bank\s+of\s+baroda/i], ['Indian Bank', 'IDIB', /\bindian\s+bank\b/i], ['Indian Overseas Bank', 'IOBA', /indian\s+overseas/i], ['Union Bank', 'UBIN', /union\s+bank/i], ['IDFC First Bank', 'IDFB', /idfc/i], ['Federal Bank', 'FDRL', /federal\s+bank/i], ['IndusInd Bank', 'INDB', /indusind/i], ['TMB', 'TMBL', /tamilnad\s+mercantile/i], ['Yes Bank', 'YESB', /\byes\s+bank\b/i]];
+/**
+ * Bank name and account last 4 digits, for matching to your accounts. Only the part above the first transaction counts:
+ * payments below it name other banks ("SBI Card" in a Canara statement), which is not whose statement it is.
+ */
 export function bankIdentity(text) {
-  const bank = /state\s+bank\s+of\s+india|\bSBI\b|YONO/i.test(text) ? 'SBI' : /canara/i.test(text) ? 'Canara Bank' : /hdfc/i.test(text) ? 'HDFC Bank' : /icici/i.test(text) ? 'ICICI Bank' : /axis/i.test(text) ? 'Axis Bank' : '';
-  const last4 = (text.match(/a\/?c(?:count)?\.?\s*(?:no|number|num)\.?\s*[:\-]?\s*[X*x\d\s]*?(\d{4})\b/i) || text.match(/(?:x{3,}|\*{3,})(\d{4})\b/i) || [])[1] || '';
-  return { bank, last4 };
+  const lines = String(text).split('\n'), isRow = (l) => /^\s*(\d{1,4}\s+)?\d{1,2}[-/. ][A-Za-z0-9]{1,9}[-/. ,]+\d{2,4}\b/.test(l) && /\d\.\d{2}\b/.test(l);
+  const first = lines.findIndex(isRow), head = (first < 0 ? lines.slice(0, 40) : lines.slice(0, first)).join('\n');
+  const byIfsc = (t) => { const c = (t.match(/IFS\s*C?(?:\s*code)?[^A-Za-z0-9]{0,12}([A-Z]{4})0[A-Z0-9]{6}\b/i) || [])[1]; return c && BANKS.find((b) => b[1] === c.toUpperCase()); };
+  const byName = (t) => BANKS.map((b) => [t.search(b[2]), b]).filter(([at]) => at >= 0).sort((a, b) => a[0] - b[0])[0]?.[1];
+  // footers may name the bank in full; short forms there could be anyone
+  const foot = lines.filter((l, i) => i > first && !isRow(l)).join('\n');
+  const full = (t) => (/canara\s*bank|canarabank/i.test(t) ? BANKS[1] : /yono\s+(sbi|app)|this\s+is\s+a\s+computer\s+generated[\s\S]{0,200}state\s+bank\s+of\s+india/i.test(t) ? BANKS[0] : null);
+  const bank = (byIfsc(head) || byName(head) || byIfsc(foot) || full(foot))?.[0] || '';
+  const acct = (t) => (t.match(/(?:a\/?c|account)\.?\s*(?:no|number|num)\b\.?\s*[:\-]?\s*[X*x\d\s]*?(\d{4})\b(?!\s*\d)/i) || t.match(/(?:x{3,}|\*{3,})(\d{4})\b/i) || [])[1] || '';
+  return { bank, last4: acct(head) };
 }
 
 /** Parse positioned PDF pages (array of line arrays). */

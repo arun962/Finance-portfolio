@@ -414,3 +414,7 @@ li > select[data-sortcat] { width: auto; max-width: 46%; }
 .fam { flex-wrap: wrap; } .fam .grow { flex: 1 1 180px; } .fam .field { flex: 0 1 160px; margin: 0; }
 .goal .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
 [hidden] { display: none !important; }
+
+.linkbtn { background: none; border: 0; padding: 6px 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; }
+.mom td { vertical-align: top; } .mom td small { white-space: nowrap; }
+.reach { margin: 12px 0 4px; } .reach b { font-size: 1.2rem; }

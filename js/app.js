@@ -251,7 +251,7 @@ const pages = {};
 const greet = () => { const h = today().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 const EMOJI = { '🏠': 'house', '🏢': 'building-2', '🏦': 'landmark', '💰': 'wallet', '💳': 'credit-card', '📈': 'chart-pie', '📊': 'trending-up', '🔁': 'repeat', '🔒': 'lock', '🛡️': 'umbrella', '🧓': 'piggy-bank', '🪙': 'coins', '🧾': 'receipt', '📄': 'file-text' };
 const chip = (n, cls = '') => `<span class="chip ${cls}">${icon(EMOJI[n] || n)}</span>`;
-const CAT_ICON = { 'Food & dining': 'utensils', Groceries: 'shopping-basket', Education: 'book-open', 'Family & friends': 'heart-pulse', 'Bank charges': 'landmark', Interest: 'piggy-bank', Shopping: 'shopping-bag', 'Bills & recharges': 'receipt', 'Travel & fuel': 'fuel', 'Rent & housing': 'house', Health: 'heart-pulse', Entertainment: 'clapperboard', Insurance: 'umbrella', 'EMI & loans': 'landmark', 'Cash withdrawals': 'banknote', 'Transfers & UPI': 'arrow-left-right', Investments: 'trending-up', 'Card payments': 'credit-card', 'Own transfer': 'repeat', Income: 'wallet', Refunds: 'undo-2', 'Money in (other)': 'arrow-down-left' };
+const CAT_ICON = { 'Credit card bill': 'credit-card', 'Food & dining': 'utensils', Groceries: 'shopping-basket', Education: 'book-open', 'Family & friends': 'heart-pulse', 'Bank charges': 'landmark', Interest: 'piggy-bank', Shopping: 'shopping-bag', 'Bills & recharges': 'receipt', 'Travel & fuel': 'fuel', 'Rent & housing': 'house', Health: 'heart-pulse', Entertainment: 'clapperboard', Insurance: 'umbrella', 'EMI & loans': 'landmark', 'Cash withdrawals': 'banknote', 'Transfers & UPI': 'arrow-left-right', Investments: 'trending-up', 'Card payments': 'credit-card', 'Own transfer': 'repeat', Income: 'wallet', Refunds: 'undo-2', 'Money in (other)': 'arrow-down-left' };
 const infoTip = (text) => `<button type="button" class="info" data-tip="${esc(text)}" aria-label="${esc(text)}">i</button>`;
 const LEVEL_WORD = { critical: 'Urgent', serious: 'Important', warning: 'Soon', info: 'To do', good: 'Done' };
 
@@ -301,7 +301,7 @@ pages.dashboard = () => {
   const lesson = lessonForToday(state.learning.completed);
   const chk = A.audit(state, todayIso());
   const now = todayIso().slice(0, 7);
-  const flows = L.ledgerMonths(state, todayIso()).filter(monthHasFlows);
+  const flows = L.ledgerMonths(state, todayIso()).filter(monthHasFlows), rc = S.assets > 0 ? reachNow() : null;
   const m = flows.includes(now) ? now : flows[flows.length - 1] || now;
   const mv = L.monthView(state, m), prev = L.monthView(state, L.prevMonth(m)), nw = L.monthView(state, now);
   const recent = [...state.txns].sort((x, y) => (x.date < y.date ? 1 : -1)).slice(0, 5);
@@ -331,10 +331,11 @@ pages.dashboard = () => {
     ${tile('holdings', 'trending-up', 'Gains and interest', S.invested || S.bankInterest ? `<span class="${signCls(gained)}">${short(gained)}</span>` : '—', S.bankInterest ? `with ${short(S.bankInterest)} bank interest` : S.invested ? `${Number.isFinite(S.portfolioXirr) ? `${pct(S.portfolioXirr)} a year` : `${pct(gainPct)} on ${short(S.invested)}`}` : 'Add investments')}
     ${tile('cards', 'credit-card', 'Next card bill', bill ? short(bill.amount) : state.cards.length ? 'All paid' : '—', bill ? `due ${F.parseDate(bill.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : state.cards.length ? 'nothing due' : 'Add a card bill')}
   </section>
+  ${rc ? `<section class="card lesson-mini">${chip('target')}<div class="grow"><b>${short(rc.target)}: ${whenText(An.monthsTo(rc.target, rc.plan))}</b><div class="muted small">at ${money(rc.plan.monthly)} invested a month</div></div><a class="btn small" href="#monthly" data-action="trends">Change</a></section>` : ''}
   <section class="card needs"><h2>${todos.length ? `Needs you <span class="count">${todos.length}</span>` : 'Nothing needs you'}</h2>
     ${todos.length ? todoHtml(todos) : ''}
     ${chk.count ? `<details class="small checked"><summary>${icon('circle-check')} ${plural(chk.count, 'transaction')} checked</summary><p class="muted">${fmtDate(chk.from)} to ${fmtDate(chk.to)}</p><ul>${chk.passed.map((x) => `<li>✓ ${esc(veil(x))}</li>`).join('')}</ul></details>` : '<p class="muted small">Add a bank or card statement and the app checks it for double charges, fees, missed SIPs and unpaid bills.</p>'}</section>
-  ${flows.length ? `<section class="card"><div class="row-between"><h2>Money in and out</h2><a class="more-link" href="#monthly" data-action="trends">Trends</a></div>${flowChart(flows.slice(-6))}</section>` : ''}
+  ${flows.length ? `<section class="card"><div class="row-between"><h2>Money in and out</h2><a class="more-link" href="#monthly" data-action="trends">Analytics</a></div>${flowChart(flows.slice(-6))}</section>` : ''}
   ${top.length ? `<section class="card"><div class="row-between"><h2>Where it went in ${mon}</h2><a class="more-link" href="#monthly">All</a></div>
     <ul class="bars">${top.map(([k, x]) => `<li class="catbar">${chip(CAT_ICON[k] || 'circle-ellipsis')}<div class="grow"><span class="bar-head"><span>${esc(k)}</span><b>${money(x)}</b></span>${meter(x / topMax)}</div></li>`).join('')}</ul></section>` : ''}
   ${ownTotal ? `<section class="card"><div class="row-between"><h2>What you own</h2><a class="more-link" href="#holdings">Details</a></div>${stackBar(S.byClass, ownTotal)}
@@ -569,6 +570,11 @@ function defaultTarget(p) {
     const fits = t.filter((x) => { const h = state.holdings.find((y) => `h:${y.id}` === x.key), who = `${h.account} ${h.name}`; return !(h.policyNo && p.policyNo) && (!p.insurer || new RegExp(p.insurer.split(' ')[0] === 'LIC' ? '\\bLIC\\b' : 'sbi', 'i').test(who)); });
     return fits.length === 1 ? fits[0].key : 'new';
   }
+  if (p.kind === 'bank') { // never put one bank's statement into another bank's account
+    const bankOf = (h) => h.account && St.bankIdentity(h.account).bank || St.bankIdentity(h.name).bank;
+    const fits = t.filter((x) => { const h = state.holdings.find((y) => `h:${y.id}` === x.key); return !h.last4 && (!p.bank || !bankOf(h) || bankOf(h) === p.bank); });
+    return fits.length === 1 && (p.bank || t.length === 1) ? fits[0].key : 'new';
+  }
   if (t.length === 1 && !(p.kind === 'bank' && p.last4 && state.holdings.find((h) => h.id === t[0].key.slice(2))?.last4)) return t[0].key;
   if (p.kind === 'card' && t.length) return t.find((x) => !state.cards.find((c) => `c:${c.id}` === x.key)?.last4)?.key || 'new';
   return t.length && p.kind !== 'bank' && p.kind !== 'card' ? t[0].key : 'new';
@@ -639,8 +645,9 @@ function openStatement(fileName, parsed) {
   else batch.review.push({ fileName, parsed });
 }
 function saveOrders(p) {
-  const n = Gn.addOrders(state, p.fresh, uid);
-  batch.saved.push(`${p.source || 'Orders'}: ${plural(n, 'order')} added. See Capital gains`);
+  const had = new Set((state.orders || []).map((o) => o.id)), n = Gn.addOrders(state, p.fresh, uid), r = followOrders(state.orders.filter((o) => !had.has(o.id)));
+  batch.saved.push(`${p.source || 'Orders'}: ${plural(n, 'order')} added${r.made.length ? `, ${plural(r.made.length, 'investment')} created from them` : ''}${r.updated.length ? `, ${plural(r.updated.length, 'holding')} updated` : ''}${r.ask.length ? `. ${plural(r.ask.length, 'question')} waiting under Capital gains` : ''}`);
+  if (r.made.length) refreshNavs(true);
 }
 function openHoldings(p) {
   if (p.kind === 'trades' && p.rows) p.kind = 'orders'; // the Trading journal is a choice in the preview
@@ -765,7 +772,12 @@ function updateAccountFrom(key, p, share = 1) {
   }
   const h = state.holdings.find((x) => `h:${x.id}` === key);
   if (!h) return;
-  if (p.last4 && !h.last4) h.last4 = p.last4;
+  if (p.kind === 'bank' && p.bank && h.account !== p.bank && (!h.account || (h.last4 && h.last4 === p.last4))) { // the bank was misread before
+    const was = newAccountName({ kind: 'bank', bank: h.account, last4: h.last4 });
+    h.account = p.bank;
+    if (h.name === was || /^(SBI|Bank) savings\b/.test(h.name)) h.name = newAccountName(p);
+  }
+  if (p.last4 && !h.last4) { h.last4 = p.last4; if (p.kind === 'bank' && !h.name.includes(p.last4)) h.name += ` ••${p.last4}`; }
   if (p.pran && !h.pran) h.pran = p.pran;
   if (p.policyNo && !h.policyNo) h.policyNo = p.policyNo;
   if (p.memberId && !h.memberId) h.memberId = p.memberId;
@@ -841,18 +853,20 @@ function storeStatement(fileName, p, key) {
       L.refreshAdded(state, `h:${h.id}`, h.ledger, months);
     }
   } else {
+    if (p.kind === 'bank' && p.txns?.length) M.moveMisfiled(state, key, p.txns, state.holdings.filter((h) => h.type === 'cash').map((h) => `h:${h.id}`));
     months = L.applyStatement(state, key, p);
     updateAccountFrom(key, p);
     if (['nps', 'insurance', 'epf'].includes(p.kind)) L.refreshAdded(state, key, state.holdings.find((h) => `h:${h.id}` === key)?.ledger, months);
   }
   const nT = p.itemised ? M.addStatementTxns(state, key, p.txns, uid) : 0;
+  if (nT) M.markInvestments(state);
   (state.settings.lastStatement ||= {})[stmtLogKey(p)] = todayIso();
   const n = months?.length || 0;
   if (n && ['bank', 'card'].includes(p.kind)) state._month = nT ? p.txns.map((t) => t.date.slice(0, 7)).sort().pop() : [...months].sort().pop();
   state._cat = ''; state._q = '';
   (state.settings.stmtOn ||= {})[key] = todayIso();
   const who = key === 'nps:all' ? 'NPS' : L.accounts(state).find((x) => x.key === key)?.name || fileName;
-  batch.saved.push(`${who}${n ? `, ${[...months].sort().map((m) => L.monthLabel(m)).slice(-3).join(', ')}` : ''}${nT ? `: ${plural(nT, 'transaction')}` : ''}`);
+  batch.saved.push(`${who}${n ? `, ${n > 2 ? `${L.monthLabel([...months].sort()[0])} to ${L.monthLabel([...months].sort().pop())}` : [...months].sort().map((m) => L.monthLabel(m)).join(', ')}` : ''}${nT ? `: ${plural(nT, 'transaction')}` : ''}`);
 }
 
 async function readXlsLike(file) {
@@ -905,7 +919,7 @@ function txnRow(t) {
 function txnListHtml(m) {
   const q = (state._q || '').toLowerCase();
   const pool = state._acct ? An.accountView(state, state._acct, m).list : state.txns.filter((t) => t.date.startsWith(m));
-  const hit = pool.filter((t) => (!state._cat || (t.cat === state._cat && t.amount < 0) || (t.cat === 'Refunds' && M.refundOf(t) === state._cat)) && (!q || `${t.desc} ${t.note || ''} ${t.cat} ${acctName(t.acct)} ${Math.abs(t.amount)}`.toLowerCase().includes(q)))
+  const hit = pool.filter((t) => (!state._cat || ((t.cat === state._cat || (state._cat === L.CARD_BILL && t.cat === 'Card payments')) && t.amount < 0) || (t.cat === 'Refunds' && M.refundOf(t) === state._cat)) && (!q || `${t.desc} ${t.note || ''} ${t.cat} ${acctName(t.acct)} ${Math.abs(t.amount)}`.toLowerCase().includes(q)))
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   if (!hit.length) return `<div class="muted small">${q || state._cat ? 'Nothing matches.' : 'No transactions in this month yet.'}</div>`;
   const cap = state._allTxns ? hit.length : 60;
@@ -916,7 +930,7 @@ function txnListHtml(m) {
   }
   return `<ul class="txns">${out}</ul>${hit.length > cap ? `<button class="btn block" data-action="txn-all">Show all ${hit.length}</button>` : ''}`;
 }
-const moneyHead = () => `<div class="page-head"><h1>Money</h1><div class="chips" role="group" aria-label="View">${[['month', 'Month'], ['trends', 'Trends']].map(([k, l]) => `<button data-action="money-view" data-view="${k}" aria-pressed="${(state._view || 'month') === k}">${l}</button>`).join('')}</div></div>`;
+const moneyHead = () => `<div class="page-head"><h1>Money</h1><div class="chips" role="group" aria-label="View">${[['month', 'Month'], ['trends', 'Analytics']].map(([k, l]) => `<button data-action="money-view" data-view="${k}" aria-pressed="${(state._view || 'month') === k}">${l}</button>`).join('')}</div></div>`;
 const monthNav = (months, m, idx) => `<div class="month-nav">
     <button class="btn" data-action="month-step" data-dir="-1" ${idx <= 0 ? 'disabled' : ''} aria-label="Previous month">‹</button>
     <select data-month aria-label="Month">${months.slice().reverse().map((x) => `<option value="${x}" ${x === m ? 'selected' : ''}>${L.monthLabel(x, true)}</option>`).join('')}</select>
@@ -934,21 +948,71 @@ function accountPage(key, m, a) {
     <input type="search" data-txnq placeholder="Search payee, amount" aria-label="Search transactions" value="${esc(state._q || '')}"><div id="txn-list">${txnListHtml(m)}</div></div>`;
 }
 /** Several months side by side. */
+/** One measure per month as columns; the highest and the latest carry their figure, the table has them all. */
+function monthBars(rows, key, color, label) {
+  const top = Math.max(...rows.map((r) => r[key]), 1), W = innerWidth < 820 ? Math.max(280, innerWidth - 66) : 520, H = 150, B = 22, T = 20, band = W / rows.length, bw = Math.min(26, band * 0.55);
+  const peak = rows.reduce((a, r, i) => (r[key] > rows[a][key] ? i : a), 0);
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label} by month"><line class="gridline" x1="0" x2="${W}" y1="${H - B}" y2="${H - B}"/><g class="axis">${rows.map((r, i) => {
+    const c = band * (i + 0.5), h = (r[key] / top) * (H - T - B), y = H - B - h, k = Math.min(4, h), x = c - bw / 2;
+    return `${h > 0.5 ? `<path fill="var(${color})" ${r.running || r.missing.length ? 'opacity=".5"' : ''} d="M${x},${H - B}V${y + k}q0,${-k} ${k},${-k}h${bw - 2 * k}q${k},0 ${k},${k}V${H - B}z"/>` : ''}<text x="${c}" y="${H - 6}" text-anchor="middle">${L.monthLabel(r.m).split(' ')[0]}</text>${(i === peak || i === rows.length - 1) && r[key] ? `<text x="${Math.min(W - 24, Math.max(24, c))}" y="${y - 6}" text-anchor="middle" style="font-weight:600;fill:var(--text-primary)">${short(r[key])}</text>` : ''}<rect x="${c - band / 2}" y="0" width="${band}" height="${H}" fill="transparent" data-tip="<b>${L.monthLabel(r.m)}</b><br>${label} ${money(r[key])}"/>`;
+  }).join('')}</g></svg></div>`;
+}
+/** What you own now, split into money that grows and money in the bank. */
+function reachNow() {
+  const S = summary(state), rows = An.monthOnMonth(state, An.fyStart(todayIso()), todayIso()), inv = An.pattern(rows, 'invested'), epf = An.pattern(rows, 'epf'), left = An.pattern(rows, 'left'), r = state.settings.reach || {};
+  const cash = state.holdings.filter((h) => h.type === 'cash').reduce((a, h) => a + holdingValue(h), 0), bankOn = r.bank !== false, auto = Math.round(inv.recent + epf.recent);
+  const plan = { invested: Math.max(0, S.assets - cash), monthly: r.monthly === '' || r.monthly == null ? auto : +r.monthly, rate: r.rate ?? 10, step: r.step ?? 0, bank: bankOn ? cash : 0, saved: bankOn ? Math.max(0, Math.round(left.recent)) : 0 };
+  const have = plan.invested + plan.bank, target = +r.target || An.MILESTONES.find((x) => x > have) || have * 2;
+  return { plan, have, target, auto, bankOn, known: inv.n > 0 };
+}
+const whenText = (n) => (n == null ? 'not within 60 years' : n === 0 ? 'already there' : L.monthLabel(An.monthAfter(todayIso(), n), true));
+const spanText = (n) => (n == null || n === 0 ? '' : `${n >= 12 ? plural(Math.floor(n / 12), 'year') : ''}${n >= 12 && n % 12 ? ' ' : ''}${n % 12 ? plural(n % 12, 'month') : ''}`);
+function reachCard() {
+  const { plan, have, target, auto, bankOn, known } = reachNow(), n = An.monthsTo(target, plan), field = (k, l, v, ph = '') => `<label class="field"><span>${l}</span><input type="number" inputmode="decimal" step="any" min="0" data-reach="${k}" value="${v}" placeholder="${ph}"></label>`;
+  const alt = (label, x) => { const k = An.monthsTo(target, { ...plan, ...x }); return `<li><div class="grow">${label}</div><b>${whenText(k)}</b></li>`; };
+  const more = Math.max(1000, Math.round((plan.monthly * 0.2) / 500) * 500), marks = An.MILESTONES.filter((x) => x > have && x !== target).slice(0, 4);
+  return `<div class="card" id="reach"><h2>When will I reach it?</h2>
+    <label class="field"><span>Amount to reach (₹)</span><input type="number" inputmode="numeric" min="0" step="any" data-reach="target" value="${target}"></label>
+    <div class="hero-row reach"><div><small>${short(target)} by</small><b>${whenText(n)}</b></div>${spanText(n) ? `<div><small>That is</small><b>${spanText(n)}</b></div>` : ''}</div>
+    ${meter(Math.min(1, have / target), `${short(have)} now`)}
+    <p class="small muted">Investing ${money(plan.monthly)} a month${known && plan.monthly === auto ? ', your recent average' : ''}${plan.saved ? `, with ${money(plan.saved)} left in the bank each month` : ''}, growing ${plan.rate}% a year. Real returns go up and down, so this is a guide, not a promise.</p>
+    <ul class="list">${alt(`Invest ${money(more)} more a month`, { monthly: plan.monthly + more })}${alt(`Returns of ${Math.max(0, plan.rate - 3)}%`, { rate: Math.max(0, plan.rate - 3) })}${alt(`Returns of ${+plan.rate + 2}%`, { rate: +plan.rate + 2 })}</ul>
+    <details class="small"><summary>Change the assumptions</summary><div class="form-grid">${field('monthly', 'Invested each month', state.settings.reach?.monthly ?? '', String(auto))}${field('rate', 'Growth % a year', plan.rate)}${field('step', 'Raise it each year by %', plan.step)}</div>
+      <label class="check"><input type="checkbox" data-reach="bank" ${bankOn ? 'checked' : ''}> Count money in the bank too</label></details>
+    ${marks.length ? `<h3>Next milestones</h3><ul class="list">${marks.map((x) => `<li><div class="grow">${short(x)}</div><b>${whenText(An.monthsTo(x, plan))}</b></li>`).join('')}</ul>` : ''}</div>`;
+}
 function trendsPage() {
-  const now = todayIso(), t = An.categoryTrend(state, now), reg = An.regular(state, now), who = An.topPayees(state, t.months.slice(-3)), short3 = (m) => L.monthLabel(m).split(' ')[0];
-  if (!t.months.length) return `${moneyHead()}<div class="card"><h2>No spending recorded yet</h2><p class="muted">Add a bank or card statement to see trends.</p><a class="btn primary" href="#add">Add</a></div>`;
-  const vs = t.months.map((m) => L.monthView(state, m)), inn = vs.reduce((a, v) => a + v.moneyIn, 0), out = vs.reduce((a, v) => a + v.spending, 0), n = t.months.length, last = t.months[n - 1], partial = last === now.slice(0, 7);
-  const e = An.earnings(state, now), kept = inn > 0 ? ((inn - out) / inn) * 100 : NaN;
-  const moved = n > 1 && !partial ? t.cats.filter((c) => Math.abs(c.change) >= 500 && Math.abs(c.change) >= 0.2 * Math.max(c.usual, 1)).sort((a, b) => Math.abs(b.change) - Math.abs(a.change)).slice(0, 5) : [];
-  return `${moneyHead()}
-  <div class="card hero monthly-hero"><div class="label">Average spending a month</div><div class="big">${money(out / n)}</div><div class="muted small">${n > 1 ? `${short3(t.months[0])} to ${L.monthLabel(last)}` : L.monthLabel(last)}${partial ? ', this month still running' : ''}</div>
-    <div class="hero-row"><div><small>Came in, average</small><b>${money(inn / n)}</b></div><div><small>Not spent</small><b class="${signCls(kept)}">${pct(kept, 0)}</b></div><div><small>Regular payments</small><b>${money(reg.reduce((a, r) => a + r.amount, 0))}</b></div></div></div>
-  <div class="card"><h2>Money in and out</h2>${flowChart(t.months)}</div>
-  ${moved.length ? `<div class="card"><h2>What changed in ${short3(last)}</h2><ul class="list">${moved.map((c) => `<li>${chip(CAT_ICON[c.cat] || 'circle-ellipsis')}<div class="grow"><b>${esc(c.cat)}</b><div class="muted small">${money(c.by[n - 1])}, usually ${money(c.usual)}</div></div><b class="${c.change > 0 ? 'neg' : 'pos'}">${c.change > 0 ? '▲' : '▼'} ${money(Math.abs(c.change))}</b></li>`).join('')}</ul></div>` : ''}
-  <div class="card"><h2>Spending by category</h2><div class="scroll-x"><table class="heat"><thead><tr><th>Category</th>${t.months.map((m) => `<th>${short3(m)}</th>`).join('')}</tr></thead><tbody>${t.cats.map((c) => { const top = Math.max(1, ...c.by); return `<tr><th>${esc(c.cat)}</th>${c.by.map((x) => `<td><i style="opacity:${(0.32 * x / top).toFixed(2)}"></i><span>${x ? short(x) : '–'}</span></td>`).join('')}</tr>`; }).join('')}</tbody><tfoot><tr><th>Total</th>${vs.map((v) => `<td><span>${short(v.spending)}</span></td>`).join('')}</tr></tfoot></table></div><p class="small muted">Darker means higher for that category.</p></div>
+  const now = todayIso(), span = state._span || 'fy', from = span === 'fy' ? An.fyStart(now) : span === 'all' ? '2000-01-01' : `${An.monthAfter(now, -5)}-01`;
+  const rows = An.monthOnMonth(state, from, now), reg = An.regular(state, now), sm = (m) => L.monthLabel(m).split(' ')[0];
+  const head = `${moneyHead()}<div class="chips" role="group" aria-label="Period">${[['fy', `Since Apr ${An.fyStart(now).slice(0, 4)}`], ['6', 'Last 6 months'], ['all', 'All']].map(([k, l]) => `<button data-action="span" data-span="${k}" aria-pressed="${span === k}">${l}</button>`).join('')}</div>`;
+  if (!rows.length) return `${head}<div class="card"><h2>Nothing in this period yet</h2><p class="muted">Pick your bank statements from April till today, all together. Each month is worked out by itself.</p><a class="btn primary" href="#add">Add statements</a></div>${state.holdings.length ? reachCard() : ''}`;
+  const shown = rows.slice(-12), P = Object.fromEntries(['in', 'spent', 'invested', 'left'].map((k) => [k, An.pattern(rows, k)])), tot = {}, months = rows.map((r) => r.m);
+  for (const r of rows) for (const [c, x] of r.cats) tot[c] = (tot[c] || 0) + x;
+  const cats = Object.entries(tot).sort((a, b) => b[1] - a[1]), all = cats.reduce((a, [, x]) => a + x, 0), who = An.topPayees(state, months, 8), gaps = rows.filter((r) => r.missing.length);
+  const e = An.earnings(state, now), t = An.categoryTrend(state, now, 12), hs = t.months.filter((m) => m >= from.slice(0, 7)), at = t.months.length - hs.length;
+  const change = (i, k) => { const a = rows[i - 1], b = rows[i]; if (!a || !(a[k] > 0) || b.running || b.missing.length || a.missing.length) return ''; const d = ((b[k] - a[k]) / a[k]) * 100; return Math.abs(d) < 1 ? '' : `<small class="muted">${d > 0 ? '▲' : '▼'}${Math.abs(d) > 999 ? '999+' : Math.abs(d).toFixed(0)}%</small>`; };
+  const scale = (k, name) => { const p = P[k]; if (p.perMonth == null) return ''; const flat = Math.abs(p.perMonth) < Math.max(50, p.avg * 0.01); return `<li><div class="grow">${name}<div class="muted small">average ${money(p.avg)} a month</div></div><b>${flat ? 'Steady' : `${p.perMonth > 0 ? '▲' : '▼'} ${money(Math.abs(p.perMonth))} a month`}</b></li>`; };
+  return `${head}
+  <div class="card hero monthly-hero"><div class="label">Average spent a month</div><div class="big">${money(P.spent.avg)}</div><div class="muted small">${plural(P.spent.n, 'full month')} counted</div>
+    <div class="hero-row"><div><small>Came in</small><b>${money(P.in.avg)}</b></div><div><small>Invested</small><b>${money(P.invested.avg)}</b></div><div><small>Left over</small><b class="${signCls(P.left.avg)}">${money(P.left.avg)}</b></div></div></div>
+  ${gaps.length ? `<div class="callout warn small"><b>Statements missing</b>, so these months are left out of the averages:<ul>${[...new Set(gaps.flatMap((g) => g.missing))].map((b) => `<li>${esc(b)}: ${gaps.filter((g) => g.missing.includes(b)).map((g) => sm(g.m)).join(', ')}</li>`).join('')}</ul><a class="btn small" href="#add">Add them</a></div>` : ''}
+  <div class="card"><h2>Spent each month</h2>${monthBars(shown, 'spent', '--series-2', 'Spent')}</div>
+  <div class="card"><h2>Invested each month</h2>${rows.some((r) => r.invested) ? monthBars(shown, 'invested', '--series-1', 'Invested') : '<p class="muted small">No investments found in these months. If you did invest, tap that payment under Month and set its category to Investments.</p>'}</div>
+  <div class="card"><h2>Month by month</h2><div class="scroll-x"><table class="year mom"><thead><tr><th>Month</th><th class="r">In</th><th class="r">Spent</th><th class="r">Invested</th><th class="r">Left</th></tr></thead><tbody>${rows.map((r, i) => `<tr><th><button class="linkbtn" data-action="open-month" data-month="${r.m}">${L.monthLabel(r.m)}</button>${r.running ? '<small class="muted"> so far</small>' : ''}</th><td class="r">${short(r.in)}</td><td class="r">${short(r.spent)}<br>${change(i, 'spent')}</td><td class="r">${r.invested ? short(r.invested) : '–'}<br>${change(i, 'invested')}</td><td class="r ${signCls(r.left)}">${short(r.left)}</td></tr>`).join('')}</tbody></table></div><p class="small muted">▲▼ compares with the month before. Tap a month to open it.</p></div>
+  ${P.spent.perMonth != null ? `<div class="card"><h2>How it is scaling</h2><ul class="list">${scale('in', 'Money in')}${scale('spent', 'Spending')}${scale('invested', 'Investing')}</ul><p class="small muted">The usual rise or fall from one full month to the next.</p></div>` : ''}
+  ${reachCard()}
+  ${tot[L.CARD_BILL] ? `<div class="callout small"><b>Credit card bills are counted as one lump.</b> Add the card's bill PDFs to see what the ${money(tot[L.CARD_BILL])} was spent on. Nothing is counted twice.</div>` : ''}
+  ${cats.length ? `<div class="card"><h2>Where most of it went</h2><ul class="bars">${cats.slice(0, 8).map(([k, x]) => `<li class="catbar">${chip(CAT_ICON[k] || 'circle-ellipsis')}<div class="grow"><span class="bar-head"><span>${esc(k)} <small class="muted">${pct((x / all) * 100, 0)}</small></span><b>${money(x)}</b></span>${meter(x / cats[0][1])}</div></li>`).join('')}</ul></div>` : ''}
+  ${who.length ? `<div class="card"><h2>Who you paid most</h2><ul class="bars">${who.map((p) => `<li><span class="bar-head"><span>${esc(p.name)} <small class="muted">${plural(p.count, 'payment')}</small></span><b>${money(p.total)}</b></span>${meter(p.total / who[0].total)}</li>`).join('')}</ul></div>` : ''}
+  ${hs.length > 1 ? `<div class="card"><h2>Each category, each month</h2><div class="scroll-x"><table class="heat"><thead><tr><th>Category</th>${hs.map((m) => `<th>${sm(m)}</th>`).join('')}</tr></thead><tbody>${t.cats.filter((c) => c.by.slice(at).some(Boolean)).map((c) => { const by = c.by.slice(at), top = Math.max(1, ...by); return `<tr><th>${esc(c.cat)}</th>${by.map((x) => `<td><i style="opacity:${(0.32 * x / top).toFixed(2)}"></i><span>${x ? short(x) : '–'}</span></td>`).join('')}</tr>`; }).join('')}</tbody></table></div><p class="small muted">Darker means higher for that category.</p></div>` : ''}
   ${reg.length ? `<div class="card"><h2>Regular payments <span class="muted small">· about ${short(reg.reduce((a, r) => a + r.amount, 0) * 12)} a year</span></h2><ul class="list">${reg.map((r) => `<li>${chip(CAT_ICON[r.cat] || 'circle-ellipsis')}<div class="grow"><b>${esc(r.name)}</b><div class="muted small">around the ${ordinal(r.day)}, ${esc(acctName(r.acct))}</div></div><b>${money(r.amount)}</b></li>`).join('')}</ul></div>` : ''}
-  ${who.length ? `<div class="card"><h2>Who you paid most</h2><p class="small muted">${n > 1 ? `Last ${Math.min(3, n)} months` : L.monthLabel(last)}</p><ul class="bars">${who.map((p) => `<li><span class="bar-head"><span>${esc(p.name)} <small class="muted">${plural(p.count, 'payment')}</small></span><b>${money(p.total)}</b></span>${meter(p.total / who[0].total)}</li>`).join('')}</ul></div>` : ''}
   ${e.bank.length || e.epf.length ? earnedCard() : ''}`;
+}
+/** Investments follow the order history, and purchases explain bank payments. Quiet when there is nothing to do. */
+let orderAsk = [];
+function followOrders(added = []) {
+  const r = Gn.syncOrders(state, uid, added); orderAsk = r.ask; M.markInvestments(state);
+  return r;
 }
 pages.monthly = () => {
   const now = todayIso(), months = L.ledgerMonths(state, now), m = shownMonth(), idx = months.indexOf(m);
@@ -1143,7 +1207,7 @@ pages.gains = () => {
     if (i.kind === 'other') return `<li><div class="grow">${name}<div class="muted small">Taxed by other rules, so it does not use this limit.</div></div>${UNSURE_KIND(h)}</li>`;
     if (i.status === 'none') return `<li><div class="grow">${name}<div class="muted small">Purchase dates missing. Add its order history.</div></div></li>`;
     if (i.status === 'gap') return `<li><div class="grow">${name}<div class="small neg">Purchases don't add up</div><div class="muted small">You hold ${unitsText(h.units)} units, but the purchases on record leave ${unitsText(i.held)}. Add a file that starts from your first purchase and ends today.</div></div></li>`;
-    const parts = [i.next ? `${unitsText(i.next.units)} units pass 12 months after ${fmtDate(i.next.date)}` : '', i.unknown > 0.0005 ? `${unitsText(i.unknown)} older units have no purchase date: add an earlier statement or order history` : '', i.est ? 'cost of the oldest units is an average' : ''].filter(Boolean);
+    const parts = [i.next ? `${unitsText(i.next.units)} units pass 12 months after ${fmtDate(i.next.date)}` : '', i.unknown > 0.0005 ? `${unitsText(i.unknown)} older units have no purchase date: add an earlier statement or order history` : '', i.older ? `orders start ${fmtDate(i.first)}, so older units use your average cost` : i.est ? 'cost of the oldest units is an average' : '', i.split ? 'adjusted for a split or bonus' : '', i.stale ? 'price is from your last order' : ''].filter(Boolean);
     return `<li><div class="grow">${name}<div class="muted small">${parts.join(' · ') || 'All units held over 12 months'}</div>${UNSURE_KIND(h)}</div><div class="r small" style="text-align:right"><div>Over 12 months <b class="${signCls(i.long)}">${money(i.long)}</b></div><div>Under 12 <b class="${signCls(i.short)}">${money(i.short)}</b></div></div></li>`;
   };
   const sales = (y) => `<ul class="list">${y.list.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).map((s) => `<li><div class="grow"><b>${esc(s.name)}</b><div class="muted small">${unitsText(s.units)} units · sold ${fmtDate(s.date)} · ${s.before ? 'bought before the first statement' : `bought ${fmtDate(s.buyDate)}`}${s.kind === 'other' ? ' · other tax rules' : s.kind === 'ask' ? ' · tax type not chosen' : ''}</div></div><div style="text-align:right">${s.gain == null ? '<b>—</b>' : `<b class="${signCls(s.gain)}">${money(s.gain)}</b>`}<div class="muted small">${s.long == null ? '' : s.long ? 'long-term' : 'short-term'}</div></div></li>`).join('')}</ul>`;
@@ -1165,6 +1229,7 @@ pages.gains = () => {
     ${n.list.length ? `<details><summary class="small">See ${plural(n.list.length, 'sale')}</summary>${sales(n)}</details>` : ''}
     <button class="btn small" style="margin-top:10px" data-action="other-gains">Sold something the app can't see?</button></div>
   ${v.past.length ? `<div class="card"><h2>Earlier years</h2>${v.past.map((y) => `<details><summary>${y.label} <span class="muted small">long-term ${money(y.long)}, short-term ${money(y.short)}</span></summary>${sales(y)}</details>`).join('')}</div>` : ''}
+  ${orderAsk.length ? `<div class="card"><h2>Same fund?</h2><ul class="list">${orderAsk.map((q) => `<li><div class="grow">Your orders say <b>${esc(q.name)}</b>. Is that <b>${esc(q.like)}</b> in your investments?<span class="pair" style="margin-top:6px"><button class="btn small primary" data-action="order-same" data-id="${esc(q.id)}" data-key="${esc(q.key)}">Yes, same</button><button class="btn small" data-action="order-new" data-key="${esc(q.key)}">No, add it</button></span></div></li>`).join('')}</ul></div>` : ''}
   ${v.strangers.length ? `<div class="callout small"><b>Not matched:</b><ul>${v.strangers.map((x) => `<li>${esc(x.name)}: ${x.why}.</li>`).join('')}</ul></div>` : ''}
   ${v.has ? `<div class="card"><h2>Add more history</h2>${steps}${pick}${state.orders.length ? ` <button class="btn" data-action="clear-orders">Remove order history</button>` : ''}</div>` : ''}
   <p class="small muted">An estimate for a resident individual, not tax advice. One limit covers all your shares and equity funds together. Short-term losses are taken off long-term profit; losses carried from earlier years are not included.${early ? ' Units bought before 1 February 2018 have a special price rule, so their taxable profit may be lower than shown.' : ''} Your broker's capital gains report is the figure to use in your tax return.</p>`;
@@ -1465,7 +1530,8 @@ pages.settings = () => {
     <p class="small muted">${savedPasswords().length ? `${plural(savedPasswords().length, 'password')} remembered on this phone so your statements open without asking. They are not included in backups.` : 'None remembered. When you open a protected statement you can choose to remember the password that works, on this phone only.'}</p>
     ${savedPasswords().length ? '<button class="btn danger" data-action="pw-forget">Forget remembered passwords</button>' : ''}</div>
   <div class="card"><h2>Backup &amp; data</h2><div class="toolbar">
-    <button class="btn primary" data-action="export-json">Save a backup</button>
+    <button class="btn primary" data-action="share-backup">Back up to Google Drive</button>
+    <button class="btn" data-action="export-json">Save on this phone</button>
     <label class="btn">Restore a backup<input type="file" accept="application/json,.json" data-import hidden></label>
     <button class="btn" data-action="load-demo">Load demo data</button>
     <button class="btn danger" data-action="reset">Erase everything</button></div>
@@ -1714,16 +1780,24 @@ async function restoreBackup(json) {
   state = next;
   return true;
 }
-async function saveBackup() {
+async function saveBackup(share = false) {
   const fields = [{ key: 'pw', label: 'Password for the file (8 characters or more)', type: 'password' }, { key: 'again', label: 'Type it again', type: 'password' }];
   for (let why = ''; ;) {
-    const v = await openForm('Save a backup', fields, {}, { okLabel: 'Save', extraHtml: `${why ? `<div class="callout warn small" role="alert">${why}</div>` : ''}<p class="small muted">You need this password to restore it, and nobody can recover it for you. Leave both empty for a file without a password, which anyone who has it can read.</p>` });
+    const v = await openForm(share ? 'Send a locked backup' : 'Save a backup', fields, {}, { okLabel: share ? 'Next' : 'Save', extraHtml: `${why ? `<div class="callout warn small" role="alert">${why}</div>` : ''}<p class="small muted">You need this password to restore it, and nobody can recover it for you. ${share ? 'The file is locked on this phone first, so Google Drive only ever holds a file it cannot read.' : 'Leave both empty for a file without a password, which anyone who has it can read.'}</p>` });
     if (!v) return;
     if (v.pw !== v.again) { why = 'The two passwords are different.'; continue; }
+    if (share && !v.pw) { why = 'A backup that leaves the phone needs a password.'; continue; }
     if (v.pw && v.pw.length < 8) { why = 'Use at least 8 characters.'; continue; }
     if (v.pw && Vault.weakPin(v.pw)) { why = Vault.weakPin(v.pw); continue; }
     toast('Preparing…');
     const text = persisted(), blob = v.pw ? new Blob([await Vault.sealBackup(v.pw, text)], { type: 'application/json' }) : Store.exportJson(JSON.parse(text));
+    if (share) {
+      const file = new File([blob], `wealth-os-backup-${todayIso()}.txt`, { type: 'text/plain' }); // Android's share sheet does not take .json
+      if (navigator.canShare?.({ files: [file] })) {
+        try { await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return toast('Not sent.'); Store.download(file, file.name); toast('Sharing did not open, so it was saved to Downloads.'); }
+        state.settings.lastBackup = todayIso(); persist(); render(); return;
+      }
+    }
     Store.download(blob, `wealth-os-backup-${todayIso()}.json`);
     state.settings.lastBackup = todayIso();
     persist(); render(); toast('Saved to Downloads. Keep a copy somewhere other than this phone.');
@@ -1740,6 +1814,10 @@ async function readFile(file) {
     if (isBackup(json)) { if (await restoreBackup(json)) batch.saved.push('Backup restored'); else throw new Error('the backup was not restored'); return; }
     const parsed = I.parseCasparser(json);
     return openHoldings({ fileName: file.name, kind: 'holdings', parsed, source: parsed.source });
+  }
+  if (name.endsWith('.txt')) { // a backup sent to Drive
+    let json = null; try { json = JSON.parse(await file.text()); } catch { /* ordinary text */ }
+    if (json && isBackup(json)) { if (await restoreBackup(json)) batch.saved.push('Backup restored'); else throw new Error('the backup was not restored'); return; }
   }
   const rows = name.endsWith('.xlsx') ? await I.readXlsx(await file.arrayBuffer()) : name.endsWith('.xls') ? await readXlsLike(file) : I.parseCsv(await file.text());
   if (!rows.length) throw new Error('the file looks empty');
@@ -1895,9 +1973,9 @@ function previewHtml() {
     const gs = Gn.orderGroups(state, p.fresh), had = p.parsed.items.length - p.fresh.length;
     return `<div class="card" id="import-preview"><h2>Preview: ${esc(p.fileName)}</h2><div class="muted small">${plural(p.fresh.length, 'new order')}${had ? `, ${had} already here` : ''}</div>
       ${p.parsed.warnings.length ? `<div class="banner small">${p.parsed.warnings.map(esc).join('<br>')}</div>` : ''}
-      <ul class="list">${gs.map((g) => { const b = g.rows.filter((r) => r.side === 'buy'), s = g.rows.filter((r) => r.side === 'sell'); return `<li><div class="grow"><b>${esc(g.name)}</b><div class="muted small">${plural(b.length, 'purchase')}${s.length ? `, ${plural(s.length, 'sale')}` : ''} · from ${fmtDate(g.rows.map((r) => r.date).sort()[0])}${g.holding ? '' : ' · not in your investments now'}</div></div></li>`; }).join('')}</ul>
+      <ul class="list">${gs.map((g) => { const b = g.rows.filter((r) => r.side === 'buy'), s = g.rows.filter((r) => r.side === 'sell'); return `<li><div class="grow"><b>${esc(g.name)}</b><div class="muted small">${plural(b.length, 'purchase')}${s.length ? `, ${plural(s.length, 'sale')}` : ''} · from ${fmtDate(g.rows.map((r) => r.date).sort()[0])}${g.holding ? '' : (() => { const f = Gn.fifo(g.rows, { share: g.type === 'stock' }), u = f.lots.reduce((a, l) => a + l.units, 0); return f.over > 0.0005 ? ' · older purchases missing' : u > 0.0005 ? ` · ${unitsText(u)} units will be added to your investments` : ' · fully sold'; })()}</div></div></li>`; }).join('')}</ul>
       ${mapping}<div class="toolbar" style="margin-top:12px"><button class="btn primary" data-action="import-apply" ${p.fresh.length ? '' : 'disabled'}>Save</button><button class="btn" data-action="import-cancel">Cancel</button></div>
-      <p class="small muted">Used only to work out capital gains. Your units and values are not changed.</p></div>`;
+      <p class="small muted">Investments you haven't added yet are created from these orders. Ones you already have are not added twice.</p></div>`;
   }
   const sel = p.plan.filter((r) => r.selected && r.action !== 'skip').length;
   return `<div class="card" id="import-preview"><div class="page-head" style="margin:0 0 8px"><div><h2 style="margin:0">Preview: ${esc(p.fileName)}</h2><div class="muted small">${esc(p.source)}${p.parsed.period ? ` · ${esc(p.parsed.period)}` : ''} · ${p.parsed.items.length} ${p.kind === 'trades' ? 'trades' : 'holdings'} found</div></div>
@@ -2172,6 +2250,11 @@ const actions = {
     persist(); render(); toast(`You'll be reminded on day ${r.day} each month.`);
   },
   trends: () => { state._view = 'trends'; location.hash = '#monthly'; },
+  span: (el) => { state._span = el.dataset.span; render(); },
+  'open-month': (el) => { state._view = 'month'; state._month = el.dataset.month; state._acct = ''; state._cat = ''; render(); scrollTo(0, 0); },
+  'order-same': (el) => { const h = state.holdings.find((x) => x.id === el.dataset.id); if (h) (h.orderNames ||= []).push(el.dataset.key); followOrders(); persist(); render(); },
+  'order-new': (el) => { (state.settings.separate ||= []).push(el.dataset.key); followOrders(); persist(); render(); refreshNavs(true); },
+  'share-backup': () => saveBackup(true),
   'money-view': (el) => { state._view = el.dataset.view; render(); },
   'acct-pick': (el) => { state._acct = state._acct === el.dataset.key ? '' : el.dataset.key; state._cat = ''; state._allTxns = false; render(); scrollTo(0, 0); },
   'modal-delete': () => $('#modal').close('delete'),
@@ -2339,6 +2422,7 @@ document.addEventListener('change', (e) => {
   else if (t.matches('[data-carddate]')) { state._cardDate = t.value; render(); }
   else if (t.matches('[data-jf]')) { state._jf = t.value; render(); }
   else if (t.dataset.calc) { state._calc = { ...(state._calc || { monthly: 10000, rate: 12, years: 15, step: 10, lump: 0 }), [t.dataset.calc]: +t.value }; render(); }
+  else if (t.matches('[data-reach]')) { state.settings.reach = { ...state.settings.reach, [t.dataset.reach]: t.type === 'checkbox' ? t.checked : t.value === '' ? '' : Math.max(0, +t.value) }; if (t.value === '' && t.dataset.reach !== 'monthly') delete state.settings.reach[t.dataset.reach]; persist(); render(); }
   else if (t.matches('[data-newmoney]')) { state._newMoney = +t.value; render(); }
   else if (t.dataset.pos) { state._pos = { ...(state._pos || { capital: +state.profile.tradingCapital || 100000, risk: 1, entry: '', stop: '' }), [t.dataset.pos]: t.value }; render(); }
 });
@@ -2373,6 +2457,7 @@ openShared().catch((e) => console.warn('Shared files could not be opened', e));
 notifyIfDue();
 // fund prices refresh by themselves once a day when the app is opened online
 if (navigator.onLine !== false && state.settings.navCheckedOn !== todayIso()) refreshNavs(true);
+if (state.orders.length) { const r = followOrders(); if (r.made.length || r.updated.length) Store.save(JSON.parse(persisted())); }
 A.learn(state, todayIso());
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadOne = !!navigator.serviceWorker.controller;

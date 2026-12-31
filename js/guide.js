@@ -19,7 +19,8 @@ export const SECTIONS = [
     '<b>What were these for?</b> lists payments without a category. Choose once and every payment to that person follows.',
     'Tap any transaction to change its category. Tap a category to see only its payments.',
     '<b>Set limits</b> gives a category a monthly limit and shows when you pass it.',
-    '<b>Trends</b> puts the last six months side by side, with regular payments and who you pay most.'],
+    '<b>Analytics</b> shows every month side by side: spent, invested, left over, and how each is changing.',
+    '<b>When will I reach it?</b> on that page takes any amount and gives the month, at the pace you invest now.'],
     notes: ['Card bill payments, transfers between your own accounts and investments are not counted as spending.', 'A refund lowers the spending it belongs to.'] },
   { id: 'holdings', icon: 'trending-up', title: 'Investments', lead: 'What you own and what it has earned.', steps: [
     'Tap any holding for units, cost, gain and transactions.',
@@ -86,7 +87,7 @@ export const TOUR = [
   { tab: 'dashboard', at: '.hero', title: 'This is where you stand', text: 'What you own minus what you owe. Tap the eye to hide the amounts.' },
   { tab: 'dashboard', at: '.needs', title: 'Start here each time', text: 'Bills due, odd charges and missing statements. If this is empty, you are done.' },
   { tab: 'add', at: '[data-tour=files]', title: 'Add your statements', text: 'Once a month, pick all your PDFs together. The app sorts out which is which.' },
-  { tab: 'monthly', at: '.chips', title: 'See where the money went', text: 'One month at a time, for all accounts or just one. Trends compares months.' },
+  { tab: 'monthly', at: '.chips', title: 'See where the money went', text: 'One month at a time, for all accounts or just one. Analytics compares months.' },
   { tab: 'holdings', at: '.hero, .page-head', title: 'See what it has earned', text: 'Funds, EPF, NPS, policies and deposits, with gains and interest.' },
   { tab: 'sips', at: '[data-tour=calendar]', title: 'Get reminded', text: 'Put your due dates in the phone calendar, so you hear about them when the app is closed.' },
   { tab: 'more', at: '.menu', title: 'Everything else is here', text: 'Cards, goals, the year, your PIN and backups. Tap ? on any screen for help with it.' },

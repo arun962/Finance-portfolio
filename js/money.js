@@ -71,6 +71,30 @@ export function addStatementTxns(state, acct, txns, uid) {
   return fresh.length;
 }
 
+/** One statement saved under the wrong account earlier (when the bank was misread): take its rows out of there. */
+export function moveMisfiled(state, acct, txns, banks) {
+  const key = (t) => `${t.date}|${t.amount}|${t.desc}`, mine = new Set(txns.map(key));
+  let moved = 0;
+  for (const other of banks) {
+    if (other === acct) continue;
+    const hit = state.txns.filter((t) => t.acct === other && t.src === 'stmt' && mine.has(key(t)));
+    if (hit.length < 3 || hit.length < txns.length * 0.5) continue;
+    for (const t of hit) { t.acct = acct; moved++; } // your categories go with them
+  }
+  return moved;
+}
+
+/** A bank payment for a purchase in your order history is an investment, whatever the bank calls it. */
+export function markInvestments(state) {
+  const buys = (state.orders || []).filter((o) => o.side === 'buy').map((o) => ({ date: o.date, amount: o.units * o.price })).filter((o) => o.amount >= 100);
+  const fits = (t, o) => Math.abs(-t.amount - o.amount) <= Math.max(1, o.amount * 0.0002) && (new Date(o.date) - new Date(t.date)) / 86400000 <= 5 && (new Date(o.date) - new Date(t.date)) / 86400000 >= -2;
+  const outs = state.txns.filter((t) => t.amount < 0 && t.acct.startsWith('h:'));
+  for (const t of outs) if (t.cat === 'Investments') { const i = buys.findIndex((o) => fits(t, o)); if (i >= 0) buys.splice(i, 1); }
+  let n = 0;
+  for (const t of outs) if (!t.sorted && ['Transfers & UPI', 'Other'].includes(t.cat)) { const i = buys.findIndex((o) => fits(t, o)); if (i >= 0) { t.cat = 'Investments'; buys.splice(i, 1); n++; } }
+  return n;
+}
+
 /** The same amount leaving one of your bank accounts and reaching another within 2 days is not spending or income. */
 export function markOwnTransfers(state) {
   const plain = (t) => t.acct.startsWith('h:') && ['Transfers & UPI', 'Money in (other)', 'Other'].includes(t.cat);
@@ -126,8 +150,8 @@ export const monthFlows = (state, m) => flowsFrom((state.txns || []).filter((t) 
 
 /** Once per phone: re-sort transactions saved under rules that have since been corrected. Your own choices stay. */
 export function refreshCategories(state) {
-  if (state.settings.catRulesV === 2) return 0;
-  state.settings.catRulesV = 2;
+  if (state.settings.catRulesV === 3) return 0;
+  state.settings.catRulesV = 3;
   let n = 0;
   for (const t of state.txns) {
     if (t.src === 'hand' || t.sorted || state.catRules?.[(t.amount > 0 ? '+' : '') + ruleKey(t.desc)]) continue;

@@ -126,6 +126,7 @@ function flowsFromTxns(h, m) {
 
 const add = (into, from) => { for (const [k, v] of Object.entries(from || {})) into[k] = (into[k] || 0) + v; return into; };
 
+export const CARD_BILL = 'Credit card bill';
 /** Everything the Monthly page shows for one month. */
 export function monthView(state, m) {
   const L = ensureLedger(state);
@@ -183,8 +184,14 @@ export function monthView(state, m) {
   const flows = monthFlows(state, m);
   add(spendCats, flows.spendCats); add(incomeCats, flows.incomeCats);
   moneyIn += flows.moneyIn; bankInvested += flows.invested;
+  // a card bill paid from the bank is not spending when the card's own purchases are here; without them it is all there is to go by
+  const cardSeen = (state.txns || []).some((t) => t.acct.startsWith('c:') && (t.date.startsWith(m) || t.date.startsWith(p))) || [m, p].some((x) => Object.entries(L.months[x] || {}).some(([k, e]) => k.startsWith('c:') && (e.cats || e.spend)));
+  const cardPaid = cardSeen ? 0 : (state.txns || []).reduce((a, t) => (t.date.startsWith(m) && t.amount < 0 && t.cat === 'Card payments' && !t.acct.startsWith('c:') ? a - t.amount : a), 0);
+  if (cardPaid) spendCats[CARD_BILL] = cardPaid;
   const spending = Object.values(spendCats).reduce((s, v) => s + v, 0);
-  const invested = hasBank ? bankInvested : ownPutIn || bankInvested; // money that left your bank for investments
+  // purchases in your order history that the bank side does not show (paid from the broker's wallet, or not recognised)
+  const bought = Math.max(0, (state.orders || []).reduce((a, o) => (o.date.startsWith(m) ? a + (o.side === 'buy' ? 1 : -1) * o.units * o.price : a), 0));
+  const invested = Math.max(hasBank ? bankInvested : ownPutIn || bankInvested, Math.round(bought * 100) / 100); // money that left your bank for investments
   return {
     month: m,
     netWorth: nwKnown ? nw : null,
